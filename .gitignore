@@ -1,0 +1,41 @@
+# dependencies
+/node_modules
+
+# compilation
+/dist
+
+# local env files
+.env
+
+# testing
+/coverage
+
+# misc
+.DS_Store
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# types
+*.tsbuildinfo
+
+# Prisma
+/prisma/client
+/prisma/generated
+
+# Biosani Testing/Docs/Old
+toimprove/
+repair_v1_*.py
+audit_*.py
+audit_schema.py
+populate_details.py
+migrate_statuses_es.py
+debug_dashboard.py
+harmonize_addresses.py
+repair_email_creds.py
+repair_payments_schema.py
+repair_global_schema.py
+tmp_check_sync.py
+refactor_urls.py
+*.db

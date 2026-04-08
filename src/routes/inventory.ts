@@ -1,0 +1,134 @@
+import { Router, Request, Response } from 'express';
+import prisma from '../lib/prisma';
+import { authenticate, requireRole } from '../middleware/auth';
+import { upload } from '../middleware/upload';
+import { createNotification } from '../services/notificationService';
+
+export const inventoryRouter = Router();
+
+// ─── GET /api/v1/inventory/ ───────────────────────────────────
+inventoryRouter.get('/', async (req: Request, res: Response) => {
+  const { category_id, search, is_offer, skip = 0, limit = 50, include_inactive } = req.query;
+  const where: any = {};
+  
+  if (include_inactive !== 'true') {
+    where.is_active = true;
+  }
+  
+  if (category_id) where.category_id = Number(category_id);
+  if (search) {
+    where.OR = [
+      { name: { contains: String(search) } },
+      { sku: { contains: String(search) } }
+    ];
+  }
+  if (is_offer === 'true') where.is_offer = true;
+
+  const products = await prisma.products.findMany({
+    where,
+    include: { categories: true, product_images: true },
+    skip: Number(skip),
+    take: Number(limit),
+    orderBy: { created_at: 'desc' },
+  });
+  return res.json(products);
+});
+
+// ─── GET /api/v1/inventory/summary (Muestra resumen para el Admin) ─
+inventoryRouter.get('/summary', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+  const [active, inactive, total] = await Promise.all([
+    prisma.products.count({ where: { is_active: true } }),
+    prisma.products.count({ where: { is_active: false } }),
+    prisma.products.count(),
+  ]);
+  return res.json({ active, inactive, total });
+});
+
+// ─── GET /api/v1/inventory/:id ────────────────────────────────
+inventoryRouter.get('/:id', async (req: Request, res: Response) => {
+  const product = await prisma.products.findUnique({
+    where: { id: Number(req.params.id) },
+    include: { categories: true, product_images: true },
+  });
+  if (!product) return res.status(404).json({ detail: 'Producto no encontrado' });
+  return res.json(product);
+});
+
+// ─── POST /api/v1/inventory/ (Admin) ─────────────────────────
+inventoryRouter.post('/', authenticate, requireRole('admin', 'webmaster'), upload.array('images', 10), async (req: Request, res: Response) => {
+  try {
+    const { name, description, price, stock, sku, category_id, is_offer, offer_price } = req.body;
+    const files = req.files as Express.Multer.File[];
+    const imageUrl = files && files.length > 0
+      ? `/content/products/${files[0].filename}`
+      : null;
+
+    const product = await prisma.products.create({
+      data: {
+        name, description, sku,
+        price: parseFloat(price),
+        stock: parseInt(stock),
+        category_id: category_id ? parseInt(category_id) : null,
+        is_offer: (is_offer === 'true' || is_offer === true),
+        offer_price: offer_price ? parseFloat(offer_price) : null,
+        image_url: imageUrl,
+        product_images: files && files.length > 1 ? {
+          create: files.slice(1).map((f, i) => ({
+            image_url: `/content/products/${f.filename}`,
+            order: i + 1,
+          })),
+        } : undefined,
+      },
+      include: { product_images: true },
+    });
+
+    createNotification({
+      title: 'Producto Agregado',
+      message: `El producto "${name}" ha sido agregado al catálogo.`,
+      type: 'Producto Agregado',
+      targetRole: 'admin',
+      link: `/admin/productos`
+    });
+    createNotification({
+      title: 'Producto Agregado',
+      message: `Nuevo producto: ${name}. SKUs: ${sku}`,
+      type: 'Producto Agregado',
+      targetRole: 'webmaster',
+      link: `/admin/productos`
+    });
+
+    return res.status(201).json(product);
+  } catch (err: any) {
+    return res.status(400).json({ detail: err.message });
+  }
+});
+
+// ─── PUT /api/v1/inventory/:id (Admin) ───────────────────────
+inventoryRouter.put('/:id', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+  try {
+    const { id, product_images, categories, created_at, updated_at, image_url, ...safeData } = req.body;
+    
+    if (safeData.price) safeData.price = parseFloat(safeData.price);
+    if (safeData.stock) safeData.stock = parseInt(safeData.stock);
+    if (safeData.offer_price) safeData.offer_price = parseFloat(safeData.offer_price);
+    if (safeData.category_id) safeData.category_id = parseInt(safeData.category_id);
+
+    const product = await prisma.products.update({
+      where: { id: Number(req.params.id) },
+      data: safeData,
+      include: { product_images: true },
+    });
+    return res.json(product);
+  } catch (err: any) {
+    return res.status(400).json({ detail: err.message });
+  }
+});
+
+// ─── DELETE /api/v1/inventory/:id (Admin) ────────────────────
+inventoryRouter.delete('/:id', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+  await prisma.products.update({
+    where: { id: Number(req.params.id) },
+    data: { is_active: false },
+  });
+  return res.json({ message: 'Producto desactivado correctamente' });
+});

@@ -1,0 +1,484 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model addresses {
+  id           Int       @id @default(autoincrement())
+  user_id      Int
+  full_name    String?   @db.VarChar(255)
+  phone        String?   @db.VarChar(50)
+  address      String    @db.Text
+  city         String    @db.VarChar(100)
+  state        String    @db.VarChar(100)
+  zip          String    @db.VarChar(10)
+  country      String    @default("Mexico") @db.VarChar(100)
+  is_default   Boolean   @default(false)
+  is_active    Boolean   @default(true)
+  created_at   DateTime  @default(now())
+  name         String    @db.VarChar(100)
+  ext_number   String?   @db.VarChar(20)
+  int_number   String?   @db.VarChar(20)
+  neighborhood String?   @db.VarChar(100)
+  references   String?   @db.Text
+  updated_at   DateTime? @db.DateTime(0)
+  
+  users        users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id], map: "ix_addresses_user_id")
+}
+
+model categories {
+  category_id        Int          @id @default(autoincrement())
+  name               String       @unique(map: "ix_categories_name") @db.VarChar(100)
+  slug               String       @unique(map: "ix_categories_slug") @db.VarChar(100)
+  description        String?      @db.Text
+  created_at         DateTime     @default(now())
+  image_url          String?      @db.VarChar(500)
+  is_active          Boolean      @default(true)
+  parent_category_id Int?
+  updated_at         DateTime?    @db.DateTime(0)
+  
+  parent_category    categories?  @relation("CategoryToCategory", fields: [parent_category_id], references: [category_id], onDelete: NoAction, onUpdate: NoAction)
+  subcategories      categories[] @relation("CategoryToCategory")
+  products           products[]
+}
+
+model email_credentials {
+  id            Int       @id @default(autoincrement())
+  smtp_port     Int       @default(587)
+  is_active     Boolean   @default(false)
+  from_email    String?   @db.VarChar(255)
+  from_name     String?   @db.VarChar(100)
+  name          String?   @db.VarChar(100)
+  smtp_host     String?   @db.VarChar(255)
+  smtp_pass     String?   @db.VarChar(255)
+  smtp_user     String?   @db.VarChar(255)
+  provider_name String    @db.VarChar(50)
+  smtp_server   String?   @db.VarChar(100)
+  smtp_username String?   @db.VarChar(100)
+  smtp_password String?   @db.VarChar(255)
+  sender_email  String?   @db.VarChar(100)
+  sender_name   String?   @db.VarChar(100)
+  is_sandbox    Boolean?  @default(true)
+  created_at    DateTime? @default(now()) @db.DateTime(0)
+  updated_at    DateTime? @default(now()) @db.DateTime(0)
+}
+
+model email_templates {
+  id         Int       @id @default(autoincrement())
+  slug       String?   @unique(map: "ix_email_templates_slug") @db.VarChar(100)
+  name       String    @unique @db.VarChar(100)
+  subject    String    @db.VarChar(255)
+  body_html  String    @db.LongText
+  is_active  Boolean   @default(true)
+  updated_at DateTime?
+  created_at DateTime? @default(now())
+}
+
+model entries {
+  id            Int       @id @default(autoincrement())
+  product_id    Int?
+  quantity      Int
+  cost_per_unit Float     @db.Float
+  notes         String?   @db.VarChar(255)
+  created_at    DateTime? @db.DateTime(0)
+  user_id       Int?
+  products      products? @relation(fields: [product_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  users         users?    @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([id], map: "ix_entries_id")
+  @@index([product_id], map: "product_id")
+  @@index([user_id], map: "user_id")
+}
+
+model home_features {
+  id          Int       @id @default(autoincrement())
+  title       String    @db.VarChar(255)
+  description String    @db.Text
+  sort_order  Int       @default(0)
+  is_active   Boolean   @default(true)
+  icon        String?   @db.VarChar(100)
+  image_url   String?   @db.VarChar(255)
+  created_at  DateTime? @db.DateTime(0)
+  updated_at  DateTime? @db.DateTime(0)
+}
+
+model media {
+  id          Int     @id @default(autoincrement())
+  type        String  @db.VarChar(50)
+  media_type  String  @default("image") @db.VarChar(20)
+  title       String? @db.VarChar(100)
+  description String? @db.VarChar(255)
+  image_url   String  @db.VarChar(255)
+  link        String? @db.VarChar(255)
+  link_text   String? @db.VarChar(50)
+  position    Int     @default(0)
+  is_active   Boolean @default(true)
+
+  @@index([type], map: "ix_media_type")
+}
+
+model notification_configs {
+  id                Int      @id @default(autoincrement())
+  role              String   @db.VarChar(50)
+  notification_type String   @db.VarChar(100)
+  is_enabled        Boolean?
+
+  @@index([id], map: "ix_notification_configs_id")
+}
+
+model notifications {
+  id          Int      @id @default(autoincrement())
+  user_id     Int?
+  title       String   @db.VarChar(255)
+  message     String   @db.Text
+  is_read     Boolean  @default(false)
+  type        String   @default("info") @db.VarChar(50)
+  target_role String?  @db.VarChar(50)
+  link        String?  @db.VarChar(500)
+  created_at  DateTime @default(now())
+  
+  users       users?   @relation(fields: [user_id], references: [id], onDelete: Restrict)
+
+  @@index([user_id], map: "ix_notifications_user_id")
+}
+
+model payment_config {
+  id           Int     @id @default(autoincrement())
+  provider     String  @default("mercadopago") @db.VarChar(50)
+  access_token String? @db.VarChar(500)
+  public_key   String? @db.VarChar(500)
+  webhook_url  String? @db.VarChar(500)
+  is_sandbox   Boolean @default(true)
+  is_active    Boolean @default(true)
+}
+
+model payment_credentials {
+  id            Int       @id @default(autoincrement())
+  provider_name String    @db.VarChar(50)
+  public_key    String?   @db.VarChar(255)
+  access_token  String?   @db.VarChar(255)
+  webhook_url   String?   @db.VarChar(500)
+  is_sandbox    Boolean?
+  is_active     Boolean?
+  created_at    DateTime? @db.DateTime(0)
+  updated_at    DateTime? @db.DateTime(0)
+
+  @@index([created_at], map: "ix_payment_credentials_created_at")
+  @@index([id], map: "ix_payment_credentials_id")
+}
+
+model payments {
+  payment_id       Int       @id @default(autoincrement())
+  sale_id          Int?      @unique(map: "sale_id")
+  transaction_id   String?   @db.VarChar(255)
+  payment_method   String    @db.VarChar(50)
+  amount_paid      Float     @db.Float
+  status           String?   @db.VarChar(20)
+  payment_date     DateTime? @db.DateTime(0)
+  gateway_response String?   @db.Text
+  created_at       DateTime? @db.DateTime(0)
+  updated_at       DateTime? @db.DateTime(0)
+  sales            sales?    @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([payment_id], map: "ix_payments_payment_id")
+  @@index([transaction_id], map: "ix_payments_transaction_id")
+}
+
+model permissions {
+  id          Int     @id @default(autoincrement())
+  name        String  @db.VarChar(100)
+  code        String  @unique(map: "ix_permissions_code") @db.VarChar(100)
+  module      String  @db.VarChar(100)
+  description String? @db.Text
+  role_permissions role_permissions[]
+}
+
+model product_images {
+  id         Int       @id @default(autoincrement())
+  product_id Int
+  image_url  String    @db.VarChar(500)
+  order      Int       @default(0)
+  sort_order Int?      @default(0)
+  alt_text   String?   @db.VarChar(200)
+  created_at DateTime? @db.DateTime(0)
+  
+  products   products  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+
+  @@index([product_id], map: "product_id")
+}
+
+model products {
+  id                   Int              @id @default(autoincrement())
+  sku                  String           @unique(map: "ix_products_sku") @db.VarChar(100)
+  name                 String           @db.VarChar(255)
+  description          String?          @db.Text
+  price                Decimal          @db.Decimal(10, 2)
+  stock                Int              @default(0)
+  image_url            String?          @db.VarChar(500)
+  created_at           DateTime?        @default(now())
+  category_id          Int?
+  is_offer             Boolean          @default(false)
+  offer_price          Decimal?         @db.Decimal(10, 2)
+  is_active            Boolean          @default(true)
+  updated_at           DateTime?
+  barcode              String?          @db.VarChar(100)
+  cost                 Float?           @db.Float
+  min_stock            Int?             @default(5)
+  weight_kg            Float?           @db.Float
+  width_cm             Float?           @db.Float
+  height_cm            Float?           @db.Float
+  depth_cm             Float?           @db.Float
+  unit_of_measure      String?          @db.VarChar(50)
+  category_name_legacy String?          @db.VarChar(100)
+  sizes                String?          @db.VarChar(255)
+  has_iva              Boolean?         @default(false)
+  
+  categories           categories?      @relation(fields: [category_id], references: [category_id], onDelete: Restrict, onUpdate: Restrict)
+  product_images       product_images[]
+  entries              entries[]
+  sale_details         sale_details[]
+  wishlist_items       wishlist_items[]
+
+  @@index([id], map: "ix_products_id")
+  @@index([category_id], map: "category_id")
+}
+
+model role_permissions {
+  id            Int         @id @default(autoincrement())
+  role          String      @db.VarChar(50)
+  permission_id Int
+  permissions   permissions @relation(fields: [permission_id], references: [id], onDelete: Cascade)
+
+  @@unique([role, permission_id])
+  @@index([permission_id], map: "permission_id")
+}
+
+model sale_details {
+  id         Int       @id @default(autoincrement())
+  sale_id    Int?
+  product_id Int?
+  quantity   Int
+  unit_price Float     @db.Float
+  subtotal   Float     @db.Float
+  sales      sales?    @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  products   products? @relation(fields: [product_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([id], map: "ix_sale_details_id")
+  @@index([product_id], map: "product_id")
+  @@index([sale_id], map: "sale_id")
+}
+
+model sales {
+  id                Int            @id @default(autoincrement())
+  shipping_cost     Decimal?       @db.Decimal(10, 2)
+  notes             String?        @db.Text
+  created_at        DateTime?      @default(now())
+  user_id           Int
+  billing_name      String?        @db.VarChar(255)
+  billing_rfc       String?        @db.VarChar(20)
+  delivery_type     String?        @db.VarChar(50)
+  mp_payment_id     String?        @db.VarChar(255)
+  mp_preference_id  String?        @db.VarChar(255)
+  reference         String?        @unique @db.VarChar(100)
+  subtotal          Decimal?       @db.Decimal(10, 2)
+  updated_at        DateTime?
+  sale_type         String         @default("online") @db.VarChar(20)
+  mp_preapproval_id String?        @db.VarChar(100)
+  shipping_address  String?        @db.Text
+  shipping_status   String?        @default("pending") @db.VarChar(50)
+  tracking_company  String?        @db.VarChar(100)
+  tracking_number   String?        @db.VarChar(100)
+  total_amount      Float          @default(0) @db.Float
+  payment_status    String?        @default("pending") @db.VarChar(20)
+  
+  users             users          @relation(fields: [user_id], references: [id])
+  payments          payments?
+  sale_details      sale_details[]
+  sales_cash        sales_cash[]
+  shipments         shipments?
+
+  @@index([user_id], map: "user_id")
+}
+
+model sales_cash {
+  id             Int       @id @default(autoincrement())
+  sale_id        Int?      @unique(map: "sale_id")
+  total          Float     @db.Float
+  payment_method String    @db.VarChar(50)
+  change         Float?    @db.Float
+  created_at     DateTime? @db.DateTime(0)
+  user_id        Int?
+  sales          sales?    @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  users          users?    @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([id], map: "ix_sales_cash_id")
+  @@index([user_id], map: "user_id")
+}
+
+model shipments {
+  id            Int       @id @default(autoincrement())
+  sale_id       Int       @unique
+  status        String    @default("PROCESSING") @db.VarChar(50)
+  delivery_type String?   @db.VarChar(50)
+  tracking_code String?   @db.VarChar(100)
+  carrier       String?   @db.VarChar(100)
+  shipping_cost Decimal?  @db.Decimal(10, 2)
+  dest_address  String?   @db.VarChar(500)
+  dest_city     String?   @db.VarChar(100)
+  dest_state    String?   @db.VarChar(100)
+  dest_zip      String?   @db.VarChar(20)
+  notes         String?   @db.Text
+  customer_name String?   @db.VarChar(255)
+  customer_rfc  String?   @db.VarChar(20)
+  created_at    DateTime? @default(now())
+  updated_at    DateTime?
+  
+  sales         sales     @relation(fields: [sale_id], references: [id])
+}
+
+model shipping_zones {
+  id              Int       @id @default(autoincrement())
+  name            String    @db.VarChar(100)
+  description     String?   @db.VarChar(255)
+  postal_codes    String?   @db.Text
+  cp_start        String?   @db.VarChar(10)
+  cp_end          String?   @db.VarChar(10)
+  min_amount_free Float?    @db.Float
+  standard_rate   Float?    @db.Float
+  is_active       Boolean?
+  created_at      DateTime? @db.DateTime(0)
+
+  @@index([id], map: "ix_shipping_zones_id")
+}
+
+model site_config {
+  id                      Int       @id @default(autoincrement())
+  site_name               String    @default("Biosäni") @db.VarChar(255)
+  logo_url                String?   @db.VarChar(500)
+  favicon_url             String?   @db.VarChar(500)
+  seo_title               String?   @db.VarChar(255)
+  seo_description         String?   @db.Text
+  seo_keywords            String?   @db.Text
+  contact_email           String?   @db.VarChar(255)
+  contact_phone           String?   @db.VarChar(50)
+  facebook_url            String?   @db.VarChar(255)
+  footer_description      String?   @db.Text
+  home_products_count     Int       @default(8)
+  home_products_view_type String?   @default("grid") @db.VarChar(50)
+  instagram_url           String?   @db.VarChar(255)
+  show_features           Boolean   @default(true)
+  show_specialties        Boolean   @default(true)
+  updated_at              DateTime?
+  address_physical        String?   @db.Text
+}
+
+model social_links {
+  id         Int       @id @default(autoincrement())
+  name       String    @db.VarChar(100)
+  url        String    @db.VarChar(500)
+  icon_name  String    @db.VarChar(50)
+  is_active  Boolean   @default(false)
+  sort_order Int       @default(0)
+  created_at DateTime? @db.DateTime(0)
+  updated_at DateTime? @db.DateTime(0)
+}
+
+model themes {
+  id               Int       @id @default(autoincrement())
+  name             String    @db.VarChar(100)
+  primary_color    String?   @db.VarChar(20)
+  secondary_color  String?   @db.VarChar(20)
+  is_active        Boolean   @default(false)
+  slug             String    @unique @db.VarChar(100)
+  accent_color     String?   @db.VarChar(20)
+  border_radius    String?   @db.VarChar(20)
+  layout_config    String?   @db.Text
+  background_color String?   @db.VarChar(20)
+  text_color       String?   @db.VarChar(20)
+  font_family      String?   @db.VarChar(100)
+  created_at       DateTime? @db.DateTime(0)
+  updated_at       DateTime? @db.DateTime(0)
+}
+
+model transaction_logs {
+  id         Int      @id @default(autoincrement())
+  level      String   @db.VarChar(20)
+  module     String   @db.VarChar(100)
+  message    String   @db.Text
+  payload    String?  @db.Text
+  user_id    Int?
+  created_at DateTime @default(now())
+  
+  users      users?   @relation(fields: [user_id], references: [id])
+
+  @@index([user_id], map: "user_id")
+}
+
+model users {
+  id                           Int              @id @default(autoincrement())
+  email                        String           @unique(map: "ix_users_email") @db.VarChar(255)
+  hashed_password              String           @db.VarChar(255)
+  full_name                    String?          @db.VarChar(255)
+  role                         String           @default("cliente") @db.VarChar(50)
+  is_active                    Boolean          @default(true)
+  created_at                   DateTime         @default(now())
+  phone                        String?          @db.VarChar(50)
+  avatar_url                   String?          @db.VarChar(500)
+  updated_at                   DateTime?
+  company_name                 String?          @db.VarChar(255)
+  professional_license         String?          @db.VarChar(100)
+  specialty                    String?          @db.VarChar(100)
+  rfc                          String?          @db.VarChar(20)
+  fiscal_regime                String?          @db.VarChar(100)
+  billing_email                String?          @db.VarChar(255)
+  birthdate                    DateTime?        @db.Date
+  gender                       String?          @db.VarChar(20)
+  is_verified                  Boolean          @default(false)
+  verification_code            String?          @db.VarChar(10)
+  verification_code_expires_at DateTime?
+  addresses                    addresses[]
+  entries                      entries[]
+  sales                        sales[]
+  sales_cash                   sales_cash[]
+  notifications                notifications[]
+  transaction_logs             transaction_logs[]
+  wishlist_items               wishlist_items[]
+}
+
+model widgets {
+  id          Int     @id @default(autoincrement())
+  type        String  @unique(map: "ix_widgets_type") @db.VarChar(100)
+  is_active   Boolean @default(true)
+  content     String? @db.Text
+  name        String  @default("") @db.VarChar(100)
+  description String? @db.VarChar(255)
+  settings    String? @db.Text
+}
+
+model wishlist {
+  id         Int @id @default(autoincrement())
+  user_id    Int
+  product_id Int
+
+  @@unique([user_id, product_id])
+}
+
+model wishlist_items {
+  id         Int       @id @default(autoincrement())
+  user_id    Int
+  product_id Int
+  created_at DateTime? @db.DateTime(0)
+  users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  products   products  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+
+  @@index([created_at], map: "ix_wishlist_items_created_at")
+  @@index([id], map: "ix_wishlist_items_id")
+  @@index([user_id], map: "ix_wishlist_items_user_id")
+  @@index([product_id], map: "product_id")
+}
