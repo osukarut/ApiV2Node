@@ -123,9 +123,52 @@ shippingRouter.post('/quote', async (req: Request, res: Response) => {
 // ─── PUT /api/v1/shipping/:id/status (Admin) ─────────────────
 shippingRouter.put('/:id/status', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
   const { status, tracking_code, notes } = req.body;
-  const shipment = await prisma.shipments.update({
-    where: { id: Number(req.params.id) },
-    data: { status, tracking_code, notes },
-  });
-  return res.json(shipment);
+  const shipmentId = Number(req.params.id);
+
+  try {
+    // 1. Obtener datos actuales del envío y la venta asociada
+    const shipment = await prisma.shipments.findUnique({
+      where: { id: shipmentId },
+      include: { 
+        sales: { 
+          include: { sale_details: true } 
+        } 
+      }
+    });
+
+    if (!shipment) return res.status(404).json({ detail: 'Envío no encontrado' });
+
+    // 2. Si el estatus cambia a RETURNED o CANCELLED y NO estaba ya en ese estado
+    const isRestoring = (status === 'RETURNED' || status === 'CANCELLED') && 
+                      (shipment.status !== 'RETURNED' && shipment.status !== 'CANCELLED');
+
+    if (isRestoring && shipment.sales?.sale_details) {
+      console.log(`[LOGISTICA] Restaurando stock para orden #${shipment.sale_id} por devolución.`);
+      for (const item of shipment.sales.sale_details) {
+        if (item.product_id) {
+          await prisma.products.update({
+            where: { id: item.product_id },
+            data: { stock: { increment: item.quantity } }
+          });
+        }
+      }
+    }
+
+    // 3. Actualizar el envío
+    const updatedShipment = await prisma.shipments.update({
+      where: { id: shipmentId },
+      data: { status, tracking_code, notes },
+    });
+
+    // 4. Sincronizar con la tabla de ventas (para que el cliente lo vea en su perfil)
+    await prisma.sales.update({
+      where: { id: shipment.sale_id },
+      data: { shipping_status: status.toLowerCase() }
+    });
+
+    return res.json(updatedShipment);
+  } catch (error: any) {
+    console.error("[SHIPPING ERROR]:", error.message);
+    return res.status(500).json({ detail: 'Error al actualizar logística y stock' });
+  }
 });

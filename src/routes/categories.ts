@@ -37,14 +37,20 @@ categoriesRouter.get('/:id', async (req: Request, res: Response) => {
 // ─── POST /api/v1/categories/ (Admin) ───────────────────────
 categoriesRouter.post('/', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
   try {
-    const { name, slug, description, parent_id, image_url } = req.body;
+    const { name, slug, description, parent_category_id, parent_id, image_url } = req.body;
     const existing = await prisma.categories.findFirst({
       where: { OR: [{ name }, { slug }] },
     });
     if (existing) return res.status(400).json({ detail: 'El nombre o slug ya existe' });
 
     const category = await prisma.categories.create({
-      data: { name, slug, description, parent_category_id: parent_id || null, image_url },
+      data: { 
+        name, 
+        slug, 
+        description, 
+        parent_category_id: parent_category_id || parent_id || null, 
+        image_url 
+      },
     });
     return res.status(201).json(category);
   } catch (err: any) {

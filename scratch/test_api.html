@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<body>
+    <h1>Prueba de Conexión Biosäni</h1>
+    <div id="result">Probando...</div>
+    <script>
+        fetch('http://localhost:3001/api/v1/categories/')
+            .then(res => res.json())
+            .then(data => {
+                document.getElementById('result').innerText = 'CONECTADO: ' + data.length + ' categorías';
+                document.getElementById('result').style.color = 'green';
+            })
+            .catch(err => {
+                document.getElementById('result').innerText = 'ERROR: ' + err.message;
+                document.getElementById('result').style.color = 'red';
+            });
+    </script>
+</body>
+</html>

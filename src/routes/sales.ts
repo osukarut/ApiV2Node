@@ -69,8 +69,8 @@ salesRouter.get('/my-sales', authenticate, async (req: Request, res: Response) =
   // Mapear para que el frontend reciba lo que espera
   const results = sales.map((s: any) => ({
     ...s,
-    total_amount: Number(s.total_amount),
-    shipping_cost: Number(s.shipping_cost),
+    total_amount: Number(s.total_amount?.toString() || s.total?.toString() || 0),
+    shipping_cost: Number(s.shipping_cost?.toString() || 0),
     customer_email: s.users?.email || 'Anónimo',
     customer_name: s.users?.full_name || 'Sin Nombre',
     customer_rfc: s.users?.rfc || 'N/A'
@@ -97,13 +97,19 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
       if (!product || product.stock < item.quantity) {
         return res.status(400).json({ detail: `Stock insuficiente para: ${product?.name || 'producto'}` });
       }
-      const price = product.is_offer && product.offer_price ? Number(product.offer_price) : Number(product.price);
-      subtotal += price * item.quantity;
+      
+      // Cálculo de precio base (Normal u Oferta)
+      let basePrice = product.is_offer && product.offer_price ? Number(product.offer_price) : Number(product.price);
+      
+      // Aplicar IVA si corresponde (16%)
+      const finalPrice = product.has_iva ? (basePrice * 1.16) : basePrice;
+      
+      subtotal += finalPrice * item.quantity;
       enrichedItems.push({ 
         ...item, 
-        product_id: productId, // Asegurar que es Number
-        unit_price: price, 
-        subtotal: price * item.quantity, 
+        product_id: productId, 
+        unit_price: finalPrice, 
+        subtotal: finalPrice * item.quantity, 
         product 
       });
     }
@@ -111,38 +117,42 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
     const total_amount = subtotal + shippingCostNum;
     const reference = `BIO-${Date.now()}-${user.id}`;
 
-    // 2. Crear Venta en DB
-    const sale = await prisma.sales.create({
-      data: {
-        reference,
-        user_id: user.id,
-        total_amount,
-        subtotal,
-        shipping_cost: shippingCostNum,
-        payment_status: 'pending',
-        delivery_type: payment_method === 'Tienda' ? 'pickup' : 'shipping',
-        notes,
-        shipping_address: req.body.shipping_address,
-        billing_name: user.full_name,
-        billing_rfc: user.rfc,
-        sale_details: {
-          create: enrichedItems.map(i => ({
-            product_id: Number(i.product_id),
-            quantity: Number(i.quantity),
-            unit_price: Number(i.unit_price),
-            subtotal: Number(i.subtotal),
-          })),
+    // 2. Crear Venta y Descontar Stock (OPERACIÓN ATÓMICA)
+    const { sale } = await prisma.$transaction(async (tx) => {
+      const newSale = await tx.sales.create({
+        data: {
+          reference,
+          user_id: user.id,
+          total_amount,
+          subtotal,
+          shipping_cost: shippingCostNum,
+          payment_status: 'pending',
+          delivery_type: payment_method === 'Tienda' ? 'pickup' : 'shipping',
+          notes,
+          shipping_address: req.body.shipping_address,
+          billing_name: user.full_name,
+          billing_rfc: user.rfc,
+          sale_details: {
+            create: enrichedItems.map(i => ({
+              product_id: Number(i.product_id),
+              quantity: Number(i.quantity),
+              unit_price: i.unit_price,
+              subtotal: i.subtotal,
+            })),
+          },
         },
-      },
-    });
-
-    // 3. Descontar stock
-    for (const item of enrichedItems) {
-      await prisma.products.update({
-        where: { id: Number(item.product_id) },
-        data: { stock: { decrement: item.quantity } },
       });
-    }
+
+      // Descontar stock dentro de la misma transacción
+      for (const item of enrichedItems) {
+        await tx.products.update({
+          where: { id: Number(item.product_id) },
+          data: { stock: { decrement: item.quantity } },
+        });
+      }
+
+      return { sale: newSale };
+    });
 
     if (payment_method === 'Tienda') {
        // Notificar
@@ -370,5 +380,99 @@ salesRouter.put('/online/:id/shipping', authenticate, requireRole('admin', 'webm
 
 // --- POST /api/v1/sales/webhook ---
 salesRouter.post('/webhook', async (req: Request, res: Response) => {
+  const { action, type, data } = req.body;
+  const paymentId = data?.id || req.query.id || req.query['data.id'];
+
+  // NOTA: Mercado Pago envía notificaciones con diferentes estructuras. 
+  // Nos interesa principalmente cuando el type es 'payment' o la acción es 'payment.created/updated'.
+  if ((type === 'payment' || action?.includes('payment')) && paymentId) {
+    try {
+      const payment = new MPPayment(mp);
+      const paymentData = await payment.get({ id: Number(paymentId) });
+
+      const status = paymentData.status; // 'approved', 'pending', etc.
+      const externalReference = paymentData.external_reference; // Es el ID de nuestra venta (sale.id)
+
+      if (externalReference && status === 'approved') {
+        const saleId = Number(externalReference);
+
+        // 1. Actualizar la venta
+        const sale = await prisma.sales.update({
+          where: { id: saleId },
+          data: { 
+            payment_status: 'approved',
+            mp_payment_id: String(paymentId),
+            updated_at: new Date()
+          },
+          include: { 
+            users: true,
+            sale_details: { include: { products: true } }
+          }
+        });
+
+        // 2. Crear registro en Shipments si no existe
+        await prisma.shipments.upsert({
+          where: { sale_id: saleId },
+          create: {
+            sale_id: saleId,
+            status: sale.delivery_type === 'pickup' ? 'PICKUP' : 'PROCESSING',
+            customer_name: sale.billing_name || sale.users.full_name,
+            customer_rfc: sale.billing_rfc || sale.users.rfc,
+            dest_address: sale.shipping_address,
+          },
+          update: {
+            // Ya existe, solo nos aseguramos de que el estatus sea consistente
+          }
+        });
+
+        // 3. Notificaciones
+        createNotification({
+          title: 'Pago Aprobado',
+          message: `La orden #${saleId} ha sido pagada con éxito vía Mercado Pago.`,
+          type: 'Pago Aprobado',
+          targetRole: 'admin',
+          link: `/admin/pedidos`
+        });
+
+        // 4. Enviar Correo de Confirmación
+        try {
+          await sendPaymentConfirmedEmail(
+            sale.users.email, 
+            sale.users.full_name || 'Cliente',
+            String(saleId),
+            Number(sale.total_amount)
+          );
+        } catch (emailErr) {
+          console.error("Error enviando email de confirmación:", emailErr);
+        }
+
+        console.log(`[Webhook] Venta #${saleId} aprobada exitosamente.`);
+      } else if (externalReference && (status === 'cancelled' || status === 'rejected' || status === 'refunded')) {
+        const saleId = Number(externalReference);
+        console.log(`[Webhook] Pago para venta #${saleId} fallido o cancelado (${status}). Restaurando stock.`);
+        
+        // 1. Marcar como cancelada
+        const sale = await prisma.sales.update({
+          where: { id: saleId },
+          data: { payment_status: 'cancelled', updated_at: new Date() },
+          include: { sale_details: true }
+        });
+
+        // 2. Devolver stock
+        for (const item of sale.sale_details) {
+          if (item.product_id) {
+            await prisma.products.update({
+              where: { id: item.product_id },
+              data: { stock: { increment: item.quantity } }
+            });
+          }
+        }
+      }
+    } catch (error: any) {
+      console.error("[Webhook Error]:", error.message);
+      // Retornamos 200 de todas formas para que MP no reintente infinitamente si es un error de lógica nuestro
+    }
+  }
+
   return res.status(200).json({ ok: true });
 });

@@ -26,7 +26,6 @@ model addresses {
   neighborhood String?   @db.VarChar(100)
   references   String?   @db.Text
   updated_at   DateTime? @db.DateTime(0)
-  
   users        users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id], map: "ix_addresses_user_id")
@@ -42,10 +41,11 @@ model categories {
   is_active          Boolean      @default(true)
   parent_category_id Int?
   updated_at         DateTime?    @db.DateTime(0)
-  
-  parent_category    categories?  @relation("CategoryToCategory", fields: [parent_category_id], references: [category_id], onDelete: NoAction, onUpdate: NoAction)
-  subcategories      categories[] @relation("CategoryToCategory")
+  parent_category    categories?  @relation("Subcategories", fields: [parent_category_id], references: [category_id], onDelete: NoAction, onUpdate: NoAction)
+  subcategories      categories[] @relation("Subcategories")
   products           products[]
+
+  @@index([parent_category_id], map: "categories_parent_category_id_fkey")
 }
 
 model email_credentials {
@@ -88,8 +88,8 @@ model entries {
   notes         String?   @db.VarChar(255)
   created_at    DateTime? @db.DateTime(0)
   user_id       Int?
-  products      products? @relation(fields: [product_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  users         users?    @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  products      products? @relation(fields: [product_id], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "entries_ibfk_1")
+  users         users?    @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "entries_ibfk_2")
 
   @@index([id], map: "ix_entries_id")
   @@index([product_id], map: "product_id")
@@ -142,8 +142,6 @@ model notifications {
   target_role String?  @db.VarChar(50)
   link        String?  @db.VarChar(500)
   created_at  DateTime @default(now())
-  
-  users       users?   @relation(fields: [user_id], references: [id], onDelete: Restrict)
 
   @@index([user_id], map: "ix_notifications_user_id")
 }
@@ -184,7 +182,7 @@ model payments {
   gateway_response String?   @db.Text
   created_at       DateTime? @db.DateTime(0)
   updated_at       DateTime? @db.DateTime(0)
-  sales            sales?    @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sales            sales?    @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "payments_ibfk_1")
 
   @@index([payment_id], map: "ix_payments_payment_id")
   @@index([transaction_id], map: "ix_payments_transaction_id")
@@ -195,7 +193,7 @@ model permissions {
   name        String  @db.VarChar(100)
   code        String  @unique(map: "ix_permissions_code") @db.VarChar(100)
   module      String  @db.VarChar(100)
-  description String? @db.Text
+  description      String?            @db.Text
   role_permissions role_permissions[]
 }
 
@@ -207,8 +205,7 @@ model product_images {
   sort_order Int?      @default(0)
   alt_text   String?   @db.VarChar(200)
   created_at DateTime? @db.DateTime(0)
-  
-  products   products  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  product    products  @relation(fields: [product_id], references: [id])
 
   @@index([product_id], map: "product_id")
 }
@@ -223,37 +220,35 @@ model products {
   image_url            String?          @db.VarChar(500)
   created_at           DateTime?        @default(now())
   category_id          Int?
+  categories           categories?      @relation(fields: [category_id], references: [category_id], onUpdate: Restrict, map: "products_ibfk_1")
   is_offer             Boolean          @default(false)
   offer_price          Decimal?         @db.Decimal(10, 2)
   is_active            Boolean          @default(true)
   updated_at           DateTime?
   barcode              String?          @db.VarChar(100)
-  cost                 Float?           @db.Float
+  cost                 Decimal?         @db.Decimal(10, 2)
   min_stock            Int?             @default(5)
-  weight_kg            Float?           @db.Float
-  width_cm             Float?           @db.Float
-  height_cm            Float?           @db.Float
-  depth_cm             Float?           @db.Float
+  weight_kg            Decimal?         @db.Decimal(10, 2)
+  width_cm             Decimal?         @db.Decimal(10, 2)
+  height_cm            Decimal?         @db.Decimal(10, 2)
+  depth_cm             Decimal?         @db.Decimal(10, 2)
   unit_of_measure      String?          @db.VarChar(50)
   category_name_legacy String?          @db.VarChar(100)
   sizes                String?          @db.VarChar(255)
   has_iva              Boolean?         @default(false)
-  
-  categories           categories?      @relation(fields: [category_id], references: [category_id], onDelete: Restrict, onUpdate: Restrict)
-  product_images       product_images[]
   entries              entries[]
   sale_details         sale_details[]
   wishlist_items       wishlist_items[]
+  product_images       product_images[]
 
-  @@index([id], map: "ix_products_id")
-  @@index([category_id], map: "category_id")
+  @@index([category_id], map: "products_ibfk_1")
 }
 
 model role_permissions {
-  id            Int         @id @default(autoincrement())
+  id            Int    @id @default(autoincrement())
   role          String      @db.VarChar(50)
   permission_id Int
-  permissions   permissions @relation(fields: [permission_id], references: [id], onDelete: Cascade)
+  permissions   permissions @relation(fields: [permission_id], references: [id])
 
   @@unique([role, permission_id])
   @@index([permission_id], map: "permission_id")
@@ -264,10 +259,10 @@ model sale_details {
   sale_id    Int?
   product_id Int?
   quantity   Int
-  unit_price Float     @db.Float
-  subtotal   Float     @db.Float
-  sales      sales?    @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  products   products? @relation(fields: [product_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  unit_price Decimal   @db.Decimal(10, 2)
+  subtotal   Decimal   @db.Decimal(10, 2)
+  sales      sales?    @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "sale_details_ibfk_1")
+  products   products? @relation(fields: [product_id], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "sale_details_ibfk_2")
 
   @@index([id], map: "ix_sale_details_id")
   @@index([product_id], map: "product_id")
@@ -294,13 +289,12 @@ model sales {
   shipping_status   String?        @default("pending") @db.VarChar(50)
   tracking_company  String?        @db.VarChar(100)
   tracking_number   String?        @db.VarChar(100)
-  total_amount      Float          @default(0) @db.Float
-  payment_status    String?        @default("pending") @db.VarChar(20)
-  
-  users             users          @relation(fields: [user_id], references: [id])
+  payment_status    String?        @default("pending") @map("status") @db.VarChar(20)
+  total_amount      Decimal        @default(0.00) @map("total") @db.Decimal(10, 2)
   payments          payments?
   sale_details      sale_details[]
-  sales_cash        sales_cash[]
+  users             users          @relation(fields: [user_id], references: [id])
+  sales_cash        sales_cash?
   shipments         shipments?
 
   @@index([user_id], map: "user_id")
@@ -314,8 +308,8 @@ model sales_cash {
   change         Float?    @db.Float
   created_at     DateTime? @db.DateTime(0)
   user_id        Int?
-  sales          sales?    @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  users          users?    @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sales          sales?    @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "sales_cash_ibfk_1")
+  users          users?    @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "sales_cash_ibfk_2")
 
   @@index([id], map: "ix_sales_cash_id")
   @@index([user_id], map: "user_id")
@@ -338,7 +332,6 @@ model shipments {
   customer_rfc  String?   @db.VarChar(20)
   created_at    DateTime? @default(now())
   updated_at    DateTime?
-  
   sales         sales     @relation(fields: [sale_id], references: [id])
 }
 
@@ -414,8 +407,6 @@ model transaction_logs {
   payload    String?  @db.Text
   user_id    Int?
   created_at DateTime @default(now())
-  
-  users      users?   @relation(fields: [user_id], references: [id])
 
   @@index([user_id], map: "user_id")
 }
@@ -446,8 +437,6 @@ model users {
   entries                      entries[]
   sales                        sales[]
   sales_cash                   sales_cash[]
-  notifications                notifications[]
-  transaction_logs             transaction_logs[]
   wishlist_items               wishlist_items[]
 }
 
@@ -474,8 +463,8 @@ model wishlist_items {
   user_id    Int
   product_id Int
   created_at DateTime? @db.DateTime(0)
-  users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  products   products  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "wishlist_items_ibfk_1")
+  products   products  @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "wishlist_items_ibfk_2")
 
   @@index([created_at], map: "ix_wishlist_items_created_at")
   @@index([id], map: "ix_wishlist_items_id")

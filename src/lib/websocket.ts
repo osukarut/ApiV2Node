@@ -15,9 +15,10 @@ class WebSocketManager {
 
     server.on('upgrade', (request, socket, head) => {
       const url = new URL(request.url || '', `http://${request.headers.host}`);
-      if (url.pathname === '/api/v1/notifications/ws') {
+      if (url.pathname.startsWith('/api/v1/notifications/ws')) {
         const token = url.searchParams.get('token');
         if (!token) {
+          console.warn('[WS] Upgrade rechazado: No token provided');
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
           socket.destroy();
           return;
@@ -29,11 +30,13 @@ class WebSocketManager {
             (ws as AuthenticatedSocket).user = decoded;
             this.wss?.emit('connection', ws, request);
           });
-        } catch (err) {
+        } catch (err: any) {
+          console.error('[WS] JWT Verify Error:', err.message);
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
           socket.destroy();
         }
       } else {
+        console.warn(`[WS] Pathname no reconocido abortado: ${url.pathname}`);
         socket.destroy();
       }
     });

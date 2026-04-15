@@ -3,6 +3,9 @@ import express from 'express';
 import cors from 'cors';
 import path from 'path';
 import cron from 'node-cron';
+import helmet from 'helmet';
+import morgan from 'morgan';
+import rateLimit from 'express-rate-limit';
 import { authRouter } from './routes/auth';
 import { inventoryRouter } from './routes/inventory';
 import { categoriesRouter } from './routes/categories';
@@ -17,26 +20,44 @@ import { wishlistRouter } from './routes/wishlist';
 import { webmasterRouter } from './routes/webmaster';
 import { cancelPendingOrders } from './services/cronService';
 import { wsManager }           from './lib/websocket';
+import { errorHandler }        from './middleware/errorHandler';
 import http                    from 'http';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
 
+// ─── SEGURIDAD Y LOGS (MODO DEPURACIÓN) ───────────────────────
+/*
+app.use(helmet({
+  crossOriginResourcePolicy: false,
+  hsts: false,
+  contentSecurityPolicy: false, 
+}));
+*/
+app.use(morgan('dev'));
+
+// Desactivado temporalmente para pruebas de QA automáticas
+/*
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000, 
+  max: 100, 
+  message: { detail: 'Demasiadas peticiones desde esta IP' }
+});
+app.use('/api/', limiter);
+*/
+
 // ─── CORS ───────────────────────────────────────────────────
-const localDefault = ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:3001', 'http://127.0.0.1:3001'];
+const localDefault = [
+  'http://localhost:3000', 
+  'http://127.0.0.1:3000', 
+  'http://localhost:3001', 
+  'http://127.0.0.1:3001'
+];
 const envOrigins = (process.env.CORS_ALLOWED_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean);
 const allowedOrigins = [...new Set([...localDefault, ...envOrigins])];
 
 app.use(cors({
-  origin: (origin, callback) => {
-    // Si no hay origin (ej: curl, postman) o está en la lista blanca
-    if (!origin || allowedOrigins.includes(origin)) {
-      callback(null, true);
-    } else {
-      console.warn(`[CORS] Intento de acceso bloqueado desde origin: ${origin}`);
-      callback(new Error('No permitido por CORS BIOSANI'));
-    }
-  },
+  origin: true, // Permitir cualquier origen en modo QA/Desarrollo local
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
@@ -78,6 +99,9 @@ cron.schedule('0 * * * *', async () => {
   console.log('[CRON] Verificando pedidos pendientes vencidos...');
   await cancelPendingOrders();
 });
+
+// ─── ERROR HANDLING (DEBE IR AL FINAL) ───────────────────────
+app.use(errorHandler);
 
 // ─── INICIAR SERVIDOR ────────────────────────────────────────
 const server = http.createServer(app);
