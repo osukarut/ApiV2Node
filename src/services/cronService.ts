@@ -23,7 +23,7 @@ export async function cancelPendingOrders() {
   });
 
   if (expiredOrders.length === 0) {
-    console.log('[CRON] No hay pedidos pendientes vencidos.');
+    // console.log('[CRON] No hay pedidos pendientes vencidos.');
     return;
   }
 
@@ -63,8 +63,8 @@ export async function cancelPendingOrders() {
       'no se recibió el pago en el tiempo límite de 48 horas'
     ).catch(console.error);
     
-    console.log(`[CRON] Pedido #${sale.reference || 'N/A'} cancelado y stock restaurado.`);
+    // console.log(`[CRON] Pedido #${sale.reference || 'N/A'} cancelado y stock restaurado.`);
   }
 
-  console.log(`[CRON] ${expiredOrders.length} pedido(s) cancelados.`);
+  // console.log(`[CRON] ${expiredOrders.length} pedido(s) cancelados.`);
 }

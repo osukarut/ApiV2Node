@@ -1,105 +1,86 @@
-import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import dotenv from 'dotenv';
 import path from 'path';
+import http from 'http';
+import { Server } from 'socket.io';
 import cron from 'node-cron';
-import helmet from 'helmet';
-import morgan from 'morgan';
-import rateLimit from 'express-rate-limit';
+
+// Rutas
 import { authRouter } from './routes/auth';
-import { inventoryRouter } from './routes/inventory';
-import { categoriesRouter } from './routes/categories';
 import { salesRouter } from './routes/sales';
+import { productsRouter } from './routes/products';
+import { categoriesRouter } from './routes/categories';
 import { shippingRouter } from './routes/shipping';
 import { adminRouter } from './routes/admin';
-import { profileRouter } from './routes/profile';
-import { uploadsRouter } from './routes/uploads';
-import { notificationsRouter } from './routes/notifications';
-import { emailTemplatesRouter } from './routes/emailTemplates';
-import { wishlistRouter } from './routes/wishlist';
-import { webmasterRouter } from './routes/webmaster';
+import { notificationRouter } from './routes/notifications';
+import { dashboardRouter } from './routes/dashboard';
+import { clientRouter } from './routes/client';
+
+// Servicios
 import { cancelPendingOrders } from './services/cronService';
-import { wsManager }           from './lib/websocket';
-import { errorHandler }        from './middleware/errorHandler';
-import http                    from 'http';
+
+dotenv.config();
 
 const app = express();
-const PORT = process.env.PORT || 3001; // Dinámico para SharkASP
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: '*',
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  },
+});
 
-// ─── SEGURIDAD Y LOGS (MODO PRODUCCIÓN) ──────────────────────
-/*
-app.use(helmet({
-  crossOriginResourcePolicy: false,
-  hsts: true, // Activado para producción
-  contentSecurityPolicy: false, 
-}));
-*/
-app.use(morgan('combined')); // Log más detallado para producción
-
-// ─── CORS (CERRADO PARA PRODUCCIÓN) ───────────────────────────
-const localDefault = [
-  'http://localhost:3000', 
-  'http://127.0.0.1:3000', 
-  'https://tiendaenlineabiosani.com',
-  'https://www.tiendaenlineabiosani.com'
-];
-const envOrigins = (process.env.CORS_ALLOWED_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean);
-const allowedOrigins = [...new Set([...localDefault, ...envOrigins])];
-
-app.use(cors({
-  origin: allowedOrigins, // Solo dominios permitidos en producción
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
-}));
-
-// ─── BODY PARSING ────────────────────────────────────────────
-app.use(express.json({ limit: '10mb' }));
+// Middleware
+app.use(cors());
+app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// ─── ARCHIVOS ESTÁTICOS ──────────────────────────────────────
-app.use('/content', express.static(path.join(__dirname, '..', 'content')));
+// Archivos Estáticos
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// ─── RUTAS API v1 ────────────────────────────────────────────
-app.use('/api/v1/auth', authRouter);
-app.use('/api/v1/inventory', inventoryRouter);
-app.use('/api/v1/categories', categoriesRouter);
-app.use('/api/v1/sales', salesRouter);
-app.use('/api/v1/shipping', shippingRouter);
-app.post('/api/v1/shipping/quote-direct', (req, res) => {
-  res.json({ message: "Direct quote path works" });
+// Inyectar Socket.io en las peticiones (opcional para controladores internos)
+app.use((req: any, res, next) => {
+  req.io = io;
+  next();
 });
-app.use('/api/v1/admin', adminRouter);
-app.use('/api/v1/dashboard', adminRouter); // Compatibilidad con Front
-app.use('/api/v1/profile', profileRouter);
-app.use('/api/v1/uploads', uploadsRouter);
-app.use('/api/v1/notifications', notificationsRouter);
-app.use('/api/v1/email-templates', emailTemplatesRouter);
-app.use('/api/v1/wishlist', wishlistRouter);
-// Rutas del webmaster (home features, widgets, themes, social, site config, payment, email)
-app.use('/api/v1', webmasterRouter);
 
-// ─── HEALTH CHECK ────────────────────────────────────────────
+// Registrar Rutas
+app.use('/api/v1/auth', authRouter);
+app.use('/api/v1/sales', salesRouter);
+app.use('/api/v1/products', productsRouter);
+app.use('/api/v1/categories', categoriesRouter);
+app.use('/api/v1/shipping', shippingRouter);
+app.use('/api/v1/admin', adminRouter);
+app.use('/api/v1/notifications', notificationRouter);
+app.use('/api/v1/dashboard', dashboardRouter);
+app.use('/api/v1/client', clientRouter);
+
+// Socket.io Connection
+io.on('connection', (socket) => {
+  // console.log('Nuevo cliente Socket.io conectado:', socket.id);
+  
+  socket.on('disconnect', () => {
+    // console.log('Cliente desconectado:', socket.id);
+  });
+});
+
+// Root check
 app.get('/', (req, res) => {
-  res.json({ status: 'ok', message: 'Biosani API v2.0 (Node.js)', timestamp: new Date().toISOString() });
+  res.json({ message: 'Biosani API v2.1 Online', status: 'ready' });
 });
 
 // ─── ROBOT CRON: Cancelación automática cada hora ────────────
 cron.schedule('0 * * * *', async () => {
-  console.log('[CRON] Verificando pedidos pendientes vencidos...');
+  // console.log('[CRON] Verificando pedidos pendientes vencidos...');
   await cancelPendingOrders();
 });
 
-// ─── ERROR HANDLING (DEBE IR AL FINAL) ───────────────────────
-app.use(errorHandler);
-
-// ─── INICIAR SERVIDOR ────────────────────────────────────────
-const server = http.createServer(app);
-wsManager.init(server);
+const PORT = process.env.PORT || 3000;
 
 // IMPORTANTE: En Windows, escuchar en '0.0.0.0' asegura que tanto localhost (::1) como 127.0.0.1 conecten.
 server.listen(Number(PORT), '0.0.0.0', () => {
-  console.log(`🚀 Biosani API v2.1 [Granular Perms] corriendo en puerto ${PORT}`);
+  // console.log(`🚀 Biosani API v2.1 [Granular Perms] corriendo en puerto ${PORT}`);
 });
 
 export default app;

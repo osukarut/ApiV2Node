@@ -17,7 +17,7 @@ const FROM = `"${process.env.EMAIL_FROM_NAME || 'Biosani'}" <${process.env.EMAIL
 async function sendEmail(to: string, subject: string, html: string) {
   try {
     await transporter.sendMail({ from: FROM, to, subject, html });
-    console.log(`[EMAIL] Enviado a ${to}: ${subject}`);
+    // console.log(`[EMAIL] Enviado a ${to}: ${subject}`);
   } catch (err: any) {
     console.error(`[EMAIL] Error al enviar a ${to}:`, err.message);
   }

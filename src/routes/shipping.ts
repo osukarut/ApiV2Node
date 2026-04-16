@@ -53,7 +53,7 @@ shippingRouter.get('/shipments', authenticate, requireRole('admin', 'webmaster',
 
     return res.json(formatted);
   } catch (error: any) {
-    console.error("[SHIPPING SYNC ERROR]:", error.message);
+    // console.error("[SHIPPING SYNC ERROR]:", error.message);
     return res.status(500).json({ detail: 'Error al sincronizar con Pedidos' });
   }
 });
@@ -112,7 +112,7 @@ shippingRouter.put('/:id/status', authenticate, requireRole('admin', 'webmaster'
 
     return res.json(result);
   } catch (error: any) {
-    console.error("[STATUS UPDATE ERROR]:", error.message);
+    // console.error("[STATUS UPDATE ERROR]:", error.message);
     return res.status(500).json({ detail: error.message });
   }
 });

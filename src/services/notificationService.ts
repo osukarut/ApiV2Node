@@ -22,7 +22,7 @@ export async function createNotification(data: {
     });
 
     // 2. En el futuro aquí se puede emitir vía WebSocket
-    console.log(`[NOTIFICACION] Creada: ${data.title} (${data.type})`);
+    // console.log(`[NOTIFICACION] Creada: ${data.title} (${data.type})`);
   } catch (err) {
     console.error('[NOTIFICACION] Error al crear:', err);
   }

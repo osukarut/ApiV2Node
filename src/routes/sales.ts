@@ -182,7 +182,7 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
     }
 
     // 4. Mercado Pago Preference - CARGAR DESDE DB
-    console.log(`[SALES] Iniciando proceso de pago para venta #${sale.id}`);
+    // console.log(`[SALES] Iniciando proceso de pago para venta #${sale.id}`);
     const paymentConfig = await (prisma as any).payment_config.findFirst({
         where: { provider: 'mercadopago', is_active: true }
     });
@@ -219,7 +219,7 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
           notification_url: (process.env.MP_WEBHOOK_URL?.startsWith('https')) ? process.env.MP_WEBHOOK_URL : undefined,
         };
 
-        console.log(`[SALES] Enviando a MP:`, JSON.stringify(preferenceBody, null, 2));
+        // console.log(`[SALES] Enviando a MP:`, JSON.stringify(preferenceBody, null, 2));
         
         let prefResult;
         try {
@@ -233,7 +233,7 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
           });
         }
 
-        console.log(`[SALES] Preferencia creada: ${prefResult.id}`);
+        // console.log(`[SALES] Preferencia creada: ${prefResult.id}`);
 
         // Actualizar con ID de preferencia
         await prisma.sales.update({
@@ -273,7 +273,7 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
           unit_price: Number(i.unit_price)
         }));
 
-        console.log(`[SALES] Enviando confirmación de pedido #${sale.id} a ${user.email}`);
+        // console.log(`[SALES] Enviando confirmación de pedido #${sale.id} a ${user.email}`);
         sendOrderConfirmationEmail(
             user.email, 
             user.full_name || user.email, 
@@ -283,7 +283,7 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
             prefResult.init_point
         ).catch(err => console.error('[EMAIL] Error al enviar confirmación:', err.message));
 
-        console.log(`[SALES] Proceso completado exitosamente para venta #${sale.id}`);
+        // console.log(`[SALES] Proceso completado exitosamente para venta #${sale.id}`);
         return res.status(201).json({ 
           message: "Pedido creado correctamente", 
           sale_id: sale.id, 
@@ -343,7 +343,7 @@ salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Re
         const approvedPayment = searchResult.results?.find((p: any) => p.status === 'approved');
 
         if (approvedPayment) {
-          console.log(`[SYNC] Pago encontrado para venta #${saleId}. Actualizando a Approved.`);
+          // console.log(`[SYNC] Pago encontrado para venta #${saleId}. Actualizando a Approved.`);
           
           await prisma.sales.update({
             where: { id: saleId },
@@ -506,10 +506,10 @@ salesRouter.post('/webhook', async (req: Request, res: Response) => {
           console.error("Error enviando email de confirmación:", emailErr);
         }
 
-        console.log(`[Webhook] Venta #${saleId} aprobada exitosamente.`);
+        // console.log(`[Webhook] Venta #${saleId} aprobada exitosamente.`);
       } else if (externalReference && (status === 'cancelled' || status === 'rejected' || status === 'refunded')) {
         const saleId = Number(externalReference);
-        console.log(`[Webhook] Pago para venta #${saleId} fallido o cancelado (${status}). Restaurando stock.`);
+        // console.log(`[Webhook] Pago para venta #${saleId} fallido o cancelado (${status}). Restaurando stock.`);
         
         // 1. Marcar como cancelada
         const sale = await prisma.sales.update({
