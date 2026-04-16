@@ -86,6 +86,22 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
     const user = await prisma.users.findUnique({ where: { id: req.user!.id } });
     if (!user) return res.status(404).json({ detail: 'Usuario no encontrado' });
 
+    // --- PROTECCIÓN ANTI-DUPLICADOS (Idempotencia) ---
+    // Si el usuario ya creó una orden en los últimos 20 segundos ignoraremos la ráfaga
+    const recentOrder = await prisma.sales.findFirst({
+      where: {
+        user_id: user.id,
+        created_at: { gte: new Date(Date.now() - 20000) }, // 20 segundos
+        payment_status: 'pending'
+      },
+      orderBy: { created_at: 'desc' }
+    });
+
+    if (recentOrder) {
+      console.warn(`[SALES] Bloqueado intento de orden duplicada para usuario ${user.id} (Ráfaga detectada)`);
+      return res.status(429).json({ detail: 'Ya hay un proceso de compra en curso. Por favor espera un momento.' });
+    }
+
     // 1. Validar Stock y Calcular Totales
     let subtotal = 0;
     const enrichedItems = [];
@@ -155,7 +171,17 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
     });
 
     if (payment_method === 'Tienda') {
-       // Notificar
+       // A) CREAR REGISTRO CONTABLE EN TIENDA
+       await prisma.sales_cash.create({
+         data: {
+           sale_id: sale.id,
+           total: total_amount,
+           payment_method: 'Tienda',
+           user_id: user.id
+         }
+       });
+
+       // B) Notificar
        createNotification({
          title: 'Venta en Tienda',
          message: `Pedido #${sale.id} creado para pagar en tienda.`,
@@ -182,8 +208,7 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
     }
 
     // 4. Mercado Pago Preference - CARGAR DESDE DB
-    // console.log(`[SALES] Iniciando proceso de pago para venta #${sale.id}`);
-    const paymentConfig = await (prisma as any).payment_config.findFirst({
+    const paymentConfig = await prisma.payment_config.findFirst({
         where: { provider: 'mercadopago', is_active: true }
     });
 
@@ -197,8 +222,8 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
             accessToken: paymentConfig.access_token,
         });
 
-        // Usar origin de producción para los redirects de Mercado Pago
-        const origin = 'https://tiendaenlineabiosani.com'; 
+        // Usar URL de frontend desde ENV o fallback a localhost
+        const origin = process.env.FRONTEND_URL || 'http://localhost:3000'; 
         const preference = new Preference(dynamicMP);
         
         const preferenceBody = {
@@ -216,7 +241,8 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
             pending: `${origin}/checkout/pending`,
           },
           auto_return: 'approved', 
-          notification_url: (process.env.MP_WEBHOOK_URL?.startsWith('https')) ? process.env.MP_WEBHOOK_URL : undefined,
+          notification_url: process.env.MP_WEBHOOK_URL,
+          binary_mode: true,
         };
 
         // console.log(`[SALES] Enviando a MP:`, JSON.stringify(preferenceBody, null, 2));
@@ -470,7 +496,24 @@ salesRouter.post('/webhook', async (req: Request, res: Response) => {
           }
         });
 
-        // 2. Crear registro en Shipments si no existe
+        // 2. Crear registro contable en la tabla de Pagos
+        await prisma.payments.upsert({
+          where: { sale_id: saleId },
+          create: {
+            sale_id: saleId,
+            transaction_id: String(paymentId),
+            payment_method: 'Mercado Pago',
+            amount_paid: Number(sale.total_amount),
+            status: 'approved',
+            gateway_response: JSON.stringify(paymentData)
+          },
+          update: {
+            status: 'approved',
+            transaction_id: String(paymentId)
+          }
+        });
+
+        // 3. Crear registro en Shipments si no existe
         await prisma.shipments.upsert({
           where: { sale_id: saleId },
           create: {
@@ -480,9 +523,7 @@ salesRouter.post('/webhook', async (req: Request, res: Response) => {
             customer_rfc: sale.billing_rfc || sale.users.rfc,
             dest_address: sale.shipping_address,
           },
-          update: {
-            // Ya existe, solo nos aseguramos de que el estatus sea consistente
-          }
+          update: {}
         });
 
         // 3. Notificaciones

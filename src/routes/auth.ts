@@ -144,9 +144,9 @@ authRouter.post('/login', async (req: Request, res: Response) => {
     // Obtener permisos del rol
     const rolePerms = await prisma.role_permissions.findMany({
       where: { role: user.role },
-      include: { permissions: true },
+      include: { permission: true },
     });
-    const permissions = rolePerms.map((rp: any) => rp.permissions.code);
+    const permissions = rolePerms.map((rp: any) => rp.permission.code);
 
     const expireHours = parseInt(process.env.JWT_EXPIRE_HOURS || '8');
     const token = jwt.sign(
@@ -189,9 +189,9 @@ authRouter.get('/me', authenticate, async (req: Request, res: Response) => {
   // Obtener permisos actualizados
   const rolePerms = await prisma.role_permissions.findMany({
     where: { role: user.role },
-    include: { permissions: true },
+    include: { permission: true },
   });
-  const permissions = rolePerms.map((rp: any) => rp.permissions.code);
+  const permissions = rolePerms.map((rp: any) => rp.permission.code);
 
   return res.json({ ...user, permissions });
 });
@@ -285,9 +285,9 @@ authRouter.get('/permissions', authenticate, requirePermission('permissions:mana
 authRouter.get('/roles/:role/permissions', authenticate, requirePermission('permissions:manage'), async (req: Request, res: Response) => {
   const rolePerms = await prisma.role_permissions.findMany({
     where: { role: req.params.role },
-    include: { permissions: true },
+    include: { permission: true },
   });
-  return res.json({ role: req.params.role, permissions: rolePerms.map((rp: any) => rp.permissions.code) });
+  return res.json({ role: req.params.role, permissions: rolePerms.map((rp: any) => rp.permission.code) });
 });
 
 // ─── POST /api/v1/auth/roles/:role/permissions (Webmaster/Admin con Permiso) ───

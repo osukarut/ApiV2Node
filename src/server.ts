@@ -19,6 +19,7 @@ import { profileRouter } from './routes/profile';
 import { wishlistRouter } from './routes/wishlist';
 import { uploadsRouter } from './routes/uploads';
 import { emailTemplatesRouter } from './routes/emailTemplates';
+import { bulkUploadRouter } from './routes/bulk-upload';
 
 // Servicios
 import { cancelPendingOrders } from './services/cronService';
@@ -52,23 +53,26 @@ app.use((req: any, res, next) => {
 // ─── REGISTRO DE RUTAS (CONCORDANCIA TOTAL CON EL FRONTEND) ───
 
 // 1. Rutas de Configuración Global (Fundamentales para el diseño)
-// Registramos webmasterRouter directamente en la raíz para que el front encuentre
-// /site-config, /themes/active, /widgets, /social-links sin prefijos extra.
 app.use('/api/v1', webmasterRouter); 
 
 // 2. Rutas de Negocio
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/sales', salesRouter);
-app.use('/api/v1/products', inventoryRouter); // Alias para productos
+app.use('/api/v1/products', inventoryRouter); 
 app.use('/api/v1/inventory', inventoryRouter); 
 app.use('/api/v1/categories', categoriesRouter);
 app.use('/api/v1/shipping', shippingRouter);
+
+// Rutas de Administración y Dashboard con Alias
 app.use('/api/v1/admin', adminRouter);
+app.use('/api/v1/dashboard', adminRouter);
+
 app.use('/api/v1/notifications', notificationsRouter);
 app.use('/api/v1/profile', profileRouter);
 app.use('/api/v1/wishlist', wishlistRouter);
 app.use('/api/v1/uploads', uploadsRouter);
 app.use('/api/v1/email-templates', emailTemplatesRouter);
+app.use('/api/v1/bulk-upload', bulkUploadRouter);
 
 // Socket.io Connection
 io.on('connection', (socket) => {

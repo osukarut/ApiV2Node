@@ -4,8 +4,64 @@ import { authenticate, requireRole } from '../middleware/auth';
 
 export const shippingRouter = Router();
 
+// ─── POST /api/v1/shipping/quote (COTIZACIÓN AUTOMÁTICA) ──────
+shippingRouter.post('/quote', async (req: Request, res: Response) => {
+  const { zip, subtotal, total } = req.body;
+  const amount = Number(subtotal || total || 0);
+  const cleanZip = String(zip || '').trim();
+
+  try {
+    // 1. Buscar todas las zonas activas
+    const zones = await prisma.shipping_zones.findMany({ where: { is_active: true } });
+    
+    // 2. Encontrar la zona que coincida con el CP
+    let matchedZone = zones.find(zone => {
+      // Por lista explícita
+      if (zone.postal_codes) {
+        const list = zone.postal_codes.split(',').map(cp => cp.trim());
+        if (list.includes(cleanZip)) return true;
+      }
+      // Por rango numérico
+      if (zone.cp_start && zone.cp_end) {
+        const start = parseInt(zone.cp_start);
+        const end = parseInt(zone.cp_end);
+        const current = parseInt(cleanZip);
+        if (current >= start && current <= end) return true;
+      }
+      return false;
+    });
+
+    // 3. Si no hay zona, aplicamos tarifa por defecto
+    if (!matchedZone) {
+      return res.json({
+        shipping_cost: 150,
+        zone_name: 'Nacional',
+        free_shipping: false,
+        reason: 'Tarifa estándar nacional.'
+      });
+    }
+
+    // 4. Calcular si es gratis por monto mínimo
+    const isFree = matchedZone.min_amount_free ? amount >= matchedZone.min_amount_free : false;
+    const finalCost = isFree ? 0 : (matchedZone.standard_rate || 0);
+
+    return res.json({
+      shipping_cost: finalCost,
+      zone_id: matchedZone.id,
+      zone_name: matchedZone.name,
+      free_shipping: isFree,
+      min_amount_for_free: matchedZone.min_amount_free,
+      reason: isFree ? `¡Envío gratis por superar $${matchedZone.min_amount_free}!` : `Tarifa para ${matchedZone.name}`
+    });
+
+  } catch (error: any) {
+    console.error('[QUOTE ERROR]', error);
+    return res.status(500).json({ detail: 'Error al calcular el envío' });
+  }
+});
+
 // ─── GET /api/v1/shipping/shipments (LOGÍSTICA BASADA EN VENTAS REALES) ───
-shippingRouter.get('/shipments', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+shippingRouter.get('/shipments', authenticate, requireRole('admin', 'webmaster', 'empleado', 'repartidor'), async (req: Request, res: Response) => {
   const { status } = req.query;
   
   try {
@@ -60,7 +116,7 @@ shippingRouter.get('/shipments', authenticate, requireRole('admin', 'webmaster',
 
 // ─── PUT /api/v1/shipping/:id/status (Actualización Unificada) ──────────────
 // NOTA: :id puede ser el shipment_id o si es 0, usamos el sale_id del cuerpo
-shippingRouter.put('/:id/status', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+shippingRouter.put('/:id/status', authenticate, requireRole('admin', 'webmaster', 'empleado', 'repartidor'), async (req: Request, res: Response) => {
   const shipmentId = Number(req.params.id);
   const { status, tracking_code, carrier, notes, sale_id } = req.body;
   const upperStatus = String(status).toUpperCase();

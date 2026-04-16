@@ -1,5 +1,5 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
   binaryTargets = ["native", "windows"]
 }
 
@@ -148,29 +148,17 @@ model notifications {
 }
 
 model payment_config {
-  id           Int     @id @default(autoincrement())
-  provider     String  @default("mercadopago") @db.VarChar(50)
-  access_token String? @db.VarChar(500)
-  public_key   String? @db.VarChar(500)
-  webhook_url  String? @db.VarChar(500)
-  is_sandbox   Boolean @default(true)
-  is_active    Boolean @default(true)
+  id           Int       @id @default(autoincrement())
+  provider     String    @default("mercadopago") @db.VarChar(50)
+  access_token String?   @db.VarChar(500)
+  public_key   String?   @db.VarChar(500)
+  webhook_url  String?   @db.VarChar(500)
+  is_sandbox   Boolean   @default(true)
+  is_active    Boolean   @default(true)
+  created_at   DateTime? @default(now()) @db.DateTime(0)
+  updated_at   DateTime? @default(now()) @db.DateTime(0)
 }
 
-model payment_credentials {
-  id            Int       @id @default(autoincrement())
-  provider_name String    @db.VarChar(50)
-  public_key    String?   @db.VarChar(255)
-  access_token  String?   @db.VarChar(255)
-  webhook_url   String?   @db.VarChar(500)
-  is_sandbox    Boolean?
-  is_active     Boolean?
-  created_at    DateTime? @db.DateTime(0)
-  updated_at    DateTime? @db.DateTime(0)
-
-  @@index([created_at], map: "ix_payment_credentials_created_at")
-  @@index([id], map: "ix_payment_credentials_id")
-}
 
 model payments {
   payment_id       Int       @id @default(autoincrement())
@@ -190,10 +178,10 @@ model payments {
 }
 
 model permissions {
-  id          Int     @id @default(autoincrement())
-  name        String  @db.VarChar(100)
-  code        String  @unique(map: "ix_permissions_code") @db.VarChar(100)
-  module      String  @db.VarChar(100)
+  id               Int                @id @default(autoincrement())
+  name             String             @db.VarChar(100)
+  code             String             @unique(map: "ix_permissions_code") @db.VarChar(100)
+  module           String             @db.VarChar(100)
   description      String?            @db.Text
   role_permissions role_permissions[]
 }
@@ -206,7 +194,7 @@ model product_images {
   sort_order Int?      @default(0)
   alt_text   String?   @db.VarChar(200)
   created_at DateTime? @db.DateTime(0)
-  product    products  @relation(fields: [product_id], references: [id])
+  products   products  @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "product_images_ibfk_1")
 
   @@index([product_id], map: "product_id")
 }
@@ -221,7 +209,6 @@ model products {
   image_url            String?          @db.VarChar(500)
   created_at           DateTime?        @default(now())
   category_id          Int?
-  categories           categories?      @relation(fields: [category_id], references: [category_id], onUpdate: Restrict, map: "products_ibfk_1")
   is_offer             Boolean          @default(false)
   offer_price          Decimal?         @db.Decimal(10, 2)
   is_active            Boolean          @default(true)
@@ -238,18 +225,19 @@ model products {
   sizes                String?          @db.VarChar(255)
   has_iva              Boolean?         @default(false)
   entries              entries[]
+  categories           categories?      @relation(fields: [category_id], references: [category_id], onUpdate: Restrict, map: "products_ibfk_1")
+  product_images       product_images[]
   sale_details         sale_details[]
   wishlist_items       wishlist_items[]
-  product_images       product_images[]
 
   @@index([category_id], map: "products_ibfk_1")
 }
 
 model role_permissions {
-  id            Int    @id @default(autoincrement())
+  id            Int         @id @default(autoincrement())
   role          String      @db.VarChar(50)
   permission_id Int
-  permissions   permissions @relation(fields: [permission_id], references: [id])
+  permission    permissions @relation(fields: [permission_id], references: [id], onDelete: Cascade)
 
   @@unique([role, permission_id])
   @@index([permission_id], map: "permission_id")
@@ -451,13 +439,6 @@ model widgets {
   settings    String? @db.Text
 }
 
-model wishlist {
-  id         Int @id @default(autoincrement())
-  user_id    Int
-  product_id Int
-
-  @@unique([user_id, product_id])
-}
 
 model wishlist_items {
   id         Int       @id @default(autoincrement())

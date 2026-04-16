@@ -175,13 +175,13 @@ webmasterRouter.put('/site-config', authenticate, requireRole('webmaster'), asyn
 // ===========================================================
 
 webmasterRouter.get('/payment-config', authenticate, requirePermission('config:payments'), async (req: Request, res: Response) => {
-  const configs = await (prisma as any).payment_config.findMany();
+  const configs = await prisma.payment_config.findMany();
   return res.json(configs);
 });
 
 webmasterRouter.post('/payment-config', authenticate, requirePermission('config:payments'), async (req: Request, res: Response) => {
   const { provider_name, ...rest } = req.body;
-  const config = await (prisma as any).payment_config.create({
+  const config = await prisma.payment_config.create({
     data: { ...rest, provider: provider_name || 'mercadopago' }
   });
   return res.status(201).json(config);
@@ -189,7 +189,7 @@ webmasterRouter.post('/payment-config', authenticate, requirePermission('config:
 
 webmasterRouter.put('/payment-config/:id', authenticate, requirePermission('config:payments'), async (req: Request, res: Response) => {
   const { provider_name, ...rest } = req.body;
-  const updated = await (prisma as any).payment_config.update({
+  const updated = await prisma.payment_config.update({
     where: { id: Number(req.params.id) },
     data: { ...rest, provider: provider_name }
   });
@@ -197,7 +197,7 @@ webmasterRouter.put('/payment-config/:id', authenticate, requirePermission('conf
 });
 
 webmasterRouter.delete('/payment-config/:id', authenticate, requirePermission('config:payments'), async (req: Request, res: Response) => {
-  await (prisma as any).payment_config.delete({ where: { id: Number(req.params.id) } });
+  await prisma.payment_config.delete({ where: { id: Number(req.params.id) } });
   return res.json({ message: 'Configuración eliminada' });
 });
 

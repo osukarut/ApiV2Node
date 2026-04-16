@@ -8,7 +8,7 @@ export const inventoryRouter = Router();
 
 // ─── GET /api/v1/inventory/ ───────────────────────────────────
 inventoryRouter.get('/', async (req: Request, res: Response) => {
-  const { category_id, search, is_offer, skip = 0, limit = 50, include_inactive } = req.query;
+  const { category_id, search, is_offer, skip = 0, limit = 50, include_inactive, min_price, max_price, sort } = req.query;
   const where: any = {};
   
   if (include_inactive !== 'true') {
@@ -24,14 +24,43 @@ inventoryRouter.get('/', async (req: Request, res: Response) => {
   }
   if (is_offer === 'true') where.is_offer = true;
 
-  const products = await prisma.products.findMany({
-    where,
-    include: { categories: true, product_images: true },
-    skip: Number(skip),
-    take: Number(limit),
-    orderBy: { created_at: 'desc' },
+  // Filtros de precio
+  if (min_price || max_price) {
+    where.price = {};
+    if (min_price) where.price.gte = parseFloat(String(min_price));
+    if (max_price) where.price.lte = parseFloat(String(max_price));
+  }
+
+  // Lógica de Ordenamiento
+  let orderBy: any = { created_at: 'desc' }; // Default
+  if (sort === 'price_asc') orderBy = { price: 'asc' };
+  if (sort === 'price_desc') orderBy = { price: 'desc' };
+  if (sort === 'name_asc') orderBy = { name: 'asc' };
+  if (sort === 'best_selling') orderBy = { created_at: 'desc' };
+
+  // Ejecutar búsqueda y conteo en paralelo
+  const [products, total] = await Promise.all([
+    prisma.products.findMany({
+      where,
+      include: { categories: true, product_images: true },
+      skip: Number(skip),
+      take: Number(limit),
+      orderBy,
+    }),
+    prisma.products.count({ where })
+  ]);
+
+  return res.json({ products, total });
+});
+
+// ─── GET /api/v1/inventory/max-price (Para calibrar el slider) ───
+inventoryRouter.get('/max-price', async (req: Request, res: Response) => {
+  const maxProduct = await prisma.products.findFirst({
+    where: { is_active: true },
+    orderBy: { price: 'desc' },
+    select: { price: true }
   });
-  return res.json(products);
+  return res.json({ max_price: maxProduct?.price || 1000 });
 });
 
 // ─── GET /api/v1/inventory/summary (Muestra resumen para el Admin) ─
