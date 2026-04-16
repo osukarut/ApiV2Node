@@ -39,3 +39,5 @@ repair_global_schema.py
 tmp_check_sync.py
 refactor_urls.py
 *.db
+# Ambientes
+../HOJA_DE_RUTA.md

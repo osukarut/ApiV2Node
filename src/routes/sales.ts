@@ -197,8 +197,8 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
             accessToken: paymentConfig.access_token,
         });
 
-        // Forzar localhost para desarrollo estable si estamos en local
-        const origin = 'http://localhost:3000'; 
+        // Usar origin de producción para los redirects de Mercado Pago
+        const origin = 'https://tiendaenlineabiosani.com'; 
         const preference = new Preference(dynamicMP);
         
         const preferenceBody = {
