@@ -24,40 +24,30 @@ import { errorHandler }        from './middleware/errorHandler';
 import http                    from 'http';
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 3001; // Dinámico para SharkASP
 
-// ─── SEGURIDAD Y LOGS (MODO DEPURACIÓN) ───────────────────────
+// ─── SEGURIDAD Y LOGS (MODO PRODUCCIÓN) ──────────────────────
 /*
 app.use(helmet({
   crossOriginResourcePolicy: false,
-  hsts: false,
+  hsts: true, // Activado para producción
   contentSecurityPolicy: false, 
 }));
 */
-app.use(morgan('dev'));
+app.use(morgan('combined')); // Log más detallado para producción
 
-// Desactivado temporalmente para pruebas de QA automáticas
-/*
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, 
-  max: 100, 
-  message: { detail: 'Demasiadas peticiones desde esta IP' }
-});
-app.use('/api/', limiter);
-*/
-
-// ─── CORS ───────────────────────────────────────────────────
+// ─── CORS (CERRADO PARA PRODUCCIÓN) ───────────────────────────
 const localDefault = [
   'http://localhost:3000', 
   'http://127.0.0.1:3000', 
-  'http://localhost:3001', 
-  'http://127.0.0.1:3001'
+  'https://tiendaenlineabiosani.com',
+  'https://www.tiendaenlineabiosani.com'
 ];
 const envOrigins = (process.env.CORS_ALLOWED_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean);
 const allowedOrigins = [...new Set([...localDefault, ...envOrigins])];
 
 app.use(cors({
-  origin: true, // Permitir cualquier origen en modo QA/Desarrollo local
+  origin: allowedOrigins, // Solo dominios permitidos en producción
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']

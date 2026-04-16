@@ -197,29 +197,41 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
             accessToken: paymentConfig.access_token,
         });
 
-        const origin = req.headers.origin || process.env.FRONTEND_URL || 'http://localhost:3000';
+        // Forzar localhost para desarrollo estable si estamos en local
+        const origin = 'http://localhost:3000'; 
         const preference = new Preference(dynamicMP);
         
-        console.log(`[SALES] Creando preferencia MP para venta #${sale.id}...`);
-        const prefResult = await preference.create({
-          body: {
-            external_reference: String(sale.id),
-            items: enrichedItems.map(i => ({
-              id: String(i.product_id),
-              title: i.product?.name || "Producto Biosäni",
-              quantity: Number(i.quantity),
-              unit_price: Number(i.unit_price),
-              currency_id: 'MXN',
-            })),
-            back_urls: {
-              success: `${origin}/checkout/success`,
-              failure: `${origin}/checkout/failure`,
-              pending: `${origin}/checkout/pending`,
-            },
-            auto_return: 'approved',
-            notification_url: process.env.MP_WEBHOOK_URL,
+        const preferenceBody = {
+          external_reference: String(sale.id),
+          items: enrichedItems.map(i => ({
+            id: String(i.product_id),
+            title: i.product?.name || "Producto Biosäni",
+            quantity: Number(i.quantity),
+            unit_price: Number(Number(i.unit_price).toFixed(2)),
+            currency_id: 'MXN',
+          })),
+          back_urls: {
+            success: `${origin}/checkout/success`,
+            failure: `${origin}/checkout/failure`,
+            pending: `${origin}/checkout/pending`,
           },
-        });
+          auto_return: 'approved', 
+          notification_url: (process.env.MP_WEBHOOK_URL?.startsWith('https')) ? process.env.MP_WEBHOOK_URL : undefined,
+        };
+
+        console.log(`[SALES] Enviando a MP:`, JSON.stringify(preferenceBody, null, 2));
+        
+        let prefResult;
+        try {
+          prefResult = await preference.create({ body: preferenceBody });
+        } catch (mpErr: any) {
+          console.error("[MERCADO_PAGO] Error detallado:", JSON.stringify(mpErr.cause || mpErr, null, 2));
+          return res.status(500).json({ 
+            detail: "Error al procesar el pago con Mercado Pago", 
+            inner: mpErr.message,
+            mp_detail: mpErr.cause || null
+          });
+        }
 
         console.log(`[SALES] Preferencia creada: ${prefResult.id}`);
 
@@ -296,21 +308,69 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
   }
 });
 
-// --- GET /api/v1/sales/online/:id/status (Polling para Checkout) ---
+// --- GET /api/v1/sales/online/:id/status (Sync Activo con Mercado Pago) ---
 salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Response) => {
   const saleId = Number(req.params.id);
   const sale = await prisma.sales.findUnique({
     where: { id: saleId },
-    select: { id: true, payment_status: true }
+    include: { users: true }
   });
   
   if (!sale) return res.status(404).json({ detail: 'Venta no encontrada' });
   
-  // Si no es admin/webmaster, verificar que el pedido sea suyo
-  if (!['admin', 'webmaster', 'empleado'].includes(req.user!.role)) {
-    const fullSale = await prisma.sales.findUnique({ where: { id: saleId } });
-    if (fullSale?.user_id !== req.user!.id) {
-       return res.status(403).json({ detail: 'No tienes permiso para ver esta orden' });
+  // Si no es admin y no es el dueño, denegar
+  if (!['admin', 'webmaster', 'empleado'].includes(req.user!.role) && sale.user_id !== req.user!.id) {
+     return res.status(403).json({ detail: 'No tienes permiso para ver esta orden' });
+  }
+
+  // --- MÁQUINA DE SINCRONIZACIÓN ---
+  // Si en nuestra DB está pendiente, preguntémosle a Mercado Pago "por si acaso"
+  if (sale.payment_status === 'pending') {
+    try {
+      const paymentConfig = await (prisma as any).payment_config.findFirst({
+        where: { provider: 'mercadopago', is_active: true }
+      });
+
+      if (paymentConfig) {
+        const client = new MercadoPagoConfig({ accessToken: paymentConfig.access_token });
+        const payment = new MPPayment(client);
+        
+        // Buscar pagos por referencia externa (ID de nuestra venta)
+        const searchResult = await payment.search({
+          options: { external_reference: String(saleId) }
+        });
+
+        const approvedPayment = searchResult.results?.find((p: any) => p.status === 'approved');
+
+        if (approvedPayment) {
+          console.log(`[SYNC] Pago encontrado para venta #${saleId}. Actualizando a Approved.`);
+          
+          await prisma.sales.update({
+            where: { id: saleId },
+            data: { 
+              payment_status: 'approved',
+              mp_payment_id: String(approvedPayment.id),
+              updated_at: new Date()
+            }
+          });
+
+          // Crear Shipment si no existe
+          await prisma.shipments.upsert({
+            where: { sale_id: saleId },
+            create: {
+              sale_id: saleId,
+              status: sale.delivery_type === 'pickup' ? 'PICKUP' : 'PROCESSING',
+              customer_name: sale.billing_name || sale.users.full_name,
+              dest_address: sale.shipping_address,
+            },
+            update: {}
+          });
+
+          return res.json({ status: 'approved', sale_id: saleId, updated: true });
+        }
+      }
+    } catch (err: any) {
+      console.error(`[SYNC ERROR] Venta #${saleId}:`, err.message);
     }
   }
 
