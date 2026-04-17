@@ -60,7 +60,7 @@ export const requirePermission = (code: string) => {
     const rolePerm = await prisma.role_permissions.findFirst({
       where: {
         role: req.user.role,
-        permissions: { code }
+        permission: { code }
       }
     });
 

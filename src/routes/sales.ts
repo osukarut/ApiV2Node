@@ -12,6 +12,28 @@ const mp = new MercadoPagoConfig({
   accessToken: process.env.MERCADO_PAGO_ACCESS_TOKEN || 'TEST-XXXXXXXX',
 });
 
+// --- GET /api/v1/sales/config (Público para Frontend) ---
+salesRouter.get('/config', async (req: Request, res: Response) => {
+  try {
+    const mpConfig = await prisma.payment_config.findFirst({
+      where: { provider: 'mercadopago' }
+    });
+    
+    return res.json({
+      mercadopago: {
+        is_active: mpConfig?.is_active || false,
+        public_key: mpConfig?.public_key || null,
+        is_sandbox: mpConfig?.is_sandbox || false
+      },
+      tienda: {
+        is_active: true // Siempre activo por defecto
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ detail: 'Error al obtener configuración de pagos' });
+  }
+});
+
 // --- GET /api/v1/sales/ (Admin) ---
 salesRouter.get('/', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
   const { status, skip = 0, limit = 100 } = req.query;
@@ -224,6 +246,13 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
 
         // Usar URL de frontend desde ENV o fallback a localhost
         const origin = process.env.FRONTEND_URL || 'http://localhost:3000'; 
+        const isLocalhost = origin.includes('localhost') || origin.includes('127.0.0.1');
+
+        // Lógica de Redirección Inteligente:
+        // En Localhost Sandbox deshabilitamos auto_return para evitar error 400 de MP.
+        // En Producción lo mantenemos activo si así se desea.
+        const autoReturnParam = (paymentConfig.is_sandbox && isLocalhost) ? undefined : 'approved';
+
         const preference = new Preference(dynamicMP);
         
         const preferenceBody = {
@@ -236,12 +265,12 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
             currency_id: 'MXN',
           })),
           back_urls: {
-            success: `${origin}/checkout/success`,
-            failure: `${origin}/checkout/failure`,
-            pending: `${origin}/checkout/pending`,
+            success: paymentConfig.success_url || `${origin}/checkout/success`,
+            failure: paymentConfig.failure_url || `${origin}/checkout/failure`,
+            pending: paymentConfig.pending_url || `${origin}/checkout/pending`,
           },
-          auto_return: 'approved', 
-          notification_url: process.env.MP_WEBHOOK_URL,
+          auto_return: autoReturnParam,
+          notification_url: paymentConfig.webhook_url || process.env.MP_WEBHOOK_URL,
           binary_mode: true,
         };
 
@@ -310,11 +339,13 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
         ).catch(err => console.error('[EMAIL] Error al enviar confirmación:', err.message));
 
         // console.log(`[SALES] Proceso completado exitosamente para venta #${sale.id}`);
+        const finalInitPoint = paymentConfig.is_sandbox ? (prefResult.sandbox_init_point || prefResult.init_point) : prefResult.init_point;
+        
         return res.status(201).json({ 
           message: "Pedido creado correctamente", 
           sale_id: sale.id, 
           preference_id: prefResult.id,
-          init_point: prefResult.init_point,
+          init_point: finalInitPoint,
           public_key: paymentConfig.public_key 
         });
 
@@ -473,7 +504,17 @@ salesRouter.post('/webhook', async (req: Request, res: Response) => {
   // Nos interesa principalmente cuando el type es 'payment' o la acción es 'payment.created/updated'.
   if ((type === 'payment' || action?.includes('payment')) && paymentId) {
     try {
-      const payment = new MPPayment(mp);
+      const paymentConfig = await prisma.payment_config.findFirst({
+        where: { provider: 'mercadopago', is_active: true }
+      });
+
+      if (!paymentConfig) {
+        console.error('[Webhook] Error: No hay configuración activa de MP para validar el pago');
+        return res.status(200).json({ ok: true }); // Respondemos 200 para evitar reintentos infinitos
+      }
+
+      const dynamicMP = new MercadoPagoConfig({ accessToken: paymentConfig.access_token });
+      const payment = new MPPayment(dynamicMP);
       const paymentData = await payment.get({ id: Number(paymentId) });
 
       const status = paymentData.status; // 'approved', 'pending', etc.

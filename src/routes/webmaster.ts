@@ -196,6 +196,26 @@ webmasterRouter.put('/payment-config/:id', authenticate, requirePermission('conf
   return res.json(updated);
 });
 
+webmasterRouter.put('/payment-config/:id/toggle-sandbox', authenticate, requirePermission('config:payments'), async (req: Request, res: Response) => {
+  const config = await prisma.payment_config.findUnique({ where: { id: Number(req.params.id) } });
+  if (!config) return res.status(404).json({ detail: 'Configuración no encontrada' });
+  const updated = await prisma.payment_config.update({
+    where: { id: config.id },
+    data: { is_sandbox: !config.is_sandbox }
+  });
+  return res.json(updated);
+});
+
+webmasterRouter.put('/payment-config/:id/toggle-active', authenticate, requirePermission('config:payments'), async (req: Request, res: Response) => {
+  const config = await prisma.payment_config.findUnique({ where: { id: Number(req.params.id) } });
+  if (!config) return res.status(404).json({ detail: 'Configuración no encontrada' });
+  const updated = await prisma.payment_config.update({
+    where: { id: config.id },
+    data: { is_active: !config.is_active }
+  });
+  return res.json(updated);
+});
+
 webmasterRouter.delete('/payment-config/:id', authenticate, requirePermission('config:payments'), async (req: Request, res: Response) => {
   await prisma.payment_config.delete({ where: { id: Number(req.params.id) } });
   return res.json({ message: 'Configuración eliminada' });
