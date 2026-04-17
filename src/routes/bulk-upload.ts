@@ -121,12 +121,11 @@ bulkUploadRouter.post(['/upload', '/bulk-upload'], authenticate, requireRole('ad
         // Limpieza de archivo temporal
         if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
 
-        // Notificar éxito
+        // Notiones Gobernables
         createNotification({
-            title: 'Carga Masiva Exitosa',
-            message: `Procesados: ${data.length}. Nuevos: ${created}, Actualizados: ${updated}.`,
+            title: 'Audit: Carga Masiva Realizada',
+            message: `El usuario ${req.user?.full_name || req.user?.email} procesó ${data.length} ítems. (Nuevos: ${created}, Actualizados: ${updated}).`,
             type: 'Carga Masiva de Productos',
-            targetRole: 'admin',
             link: '/admin/productos'
         });
 

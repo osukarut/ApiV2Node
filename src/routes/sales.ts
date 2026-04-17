@@ -192,6 +192,23 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
       return { sale: newSale };
     });
 
+    // ─── CENTINELA DE STOCK BAJO ───
+    try {
+      for (const item of enrichedItems) {
+        const product = await prisma.products.findUnique({ where: { id: item.product_id } });
+        if (product && product.stock <= (product.min_stock || 5)) {
+          createNotification({
+            title: '¡STOCK BAJO!',
+            message: `Atención: El producto "${product.name}" tiene solo ${product.stock} unidades disponibles. Record de compra sugerido.`,
+            type: 'Stock Bajo',
+            link: `/admin/inventory`
+          });
+        }
+      }
+    } catch (stockErr) {
+      console.warn('[STOCK CHECK ERROR]', stockErr);
+    }
+
     if (payment_method === 'Tienda') {
        // A) CREAR REGISTRO CONTABLE EN TIENDA
        await prisma.sales_cash.create({
@@ -203,24 +220,17 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
          }
        });
 
-       // B) Notificar
+       // B) Notificaciones Gobernables
        createNotification({
          title: 'Venta en Tienda',
-         message: `Pedido #${sale.id} creado para pagar en tienda.`,
+         message: `El pedido #${sale.id} ha sido creado para pago directo en sucursal.`,
          type: 'Venta en Tienda',
-         targetRole: 'admin',
          link: `/admin/pedidos`
        });
+
        createNotification({
-         title: 'Venta en Tienda',
-         message: `Pedido #${sale.id} creado para pagar en tienda.`,
-         type: 'Venta en Tienda',
-         targetRole: 'webmaster',
-         link: `/admin/pedidos`
-       });
-       createNotification({
-         title: 'Orden Creada',
-         message: `Te esperamos en tienda para el pedido #${sale.id}.`,
+         title: 'Resumen de tu Pedido',
+         message: `Te esperamos en tienda para el pago del pedido #${sale.id}.`,
          type: 'Orden Creada',
          userId: user.id,
          link: `/profile`
@@ -296,20 +306,11 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
           data: { mp_preapproval_id: prefResult.id }
         });
 
-        // 5. Notificar a Admin/Webmaster
+        // 5. Notificar al STAFF involucrado (Según configuración en /admin/notifications-control)
         createNotification({
           title: 'Nueva Venta Online',
-          message: `El pedido #${sale.id} ha sido creado por ${user.full_name || user.email}. Esperando pago con Mercado Pago.`,
+          message: `El pedido #${sale.id} ha sido creado por ${user.full_name || user.email}. Esperando pago.`,
           type: 'Nueva Venta Online',
-          targetRole: 'webmaster',
-          link: `/admin/pedidos`
-        }).catch(err => console.error('[NOTIF] Error:', err.message));
-
-        createNotification({
-          title: 'Nueva Venta Online',
-          message: `El pedido #${sale.id} ha sido creado. Esperando pago con Mercado Pago.`,
-          type: 'Nueva Venta Online',
-          targetRole: 'admin',
           link: `/admin/pedidos`
         }).catch(err => console.error('[NOTIF] Error:', err.message));
 
@@ -412,16 +413,21 @@ salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Re
             }
           });
 
-          // Crear Shipment si no existe
-          await prisma.shipments.upsert({
-            where: { sale_id: saleId },
-            create: {
-              sale_id: saleId,
-              status: sale.delivery_type === 'pickup' ? 'PICKUP' : 'PROCESSING',
-              customer_name: sale.billing_name || sale.users.full_name,
-              dest_address: sale.shipping_address,
-            },
-            update: {}
+          // Notificar al STAFF
+          createNotification({
+            title: 'Pago Validado (Sync)',
+            message: `El pedido #${saleId} ha sido pagado con éxito (Auto-Sync).`,
+            type: 'Pago Aprobado',
+            link: `/admin/pedidos`
+          });
+
+          // Notificar al CLIENTE
+          createNotification({
+            title: '¡Pago Confirmado!',
+            message: `Hemos recibido el pago de tu pedido #${saleId}. Iniciamos preparación.`,
+            type: 'Pago Aprobado',
+            userId: sale.user_id,
+            link: `/profile`
           });
 
           return res.json({ status: 'approved', sale_id: saleId, updated: true });
@@ -445,12 +451,21 @@ salesRouter.put('/online/:id/approve', authenticate, requireRole('admin', 'webma
   const currentNotes = sale.notes || "";
   const logEntry = `\n[${new Date().toLocaleString('es-MX')}] Pago validado manualmente por ${userName} (${req.user!.role.toUpperCase()}).`;
 
-  await prisma.sales.update({
-    where: { id: saleId },
-    data: { 
-      payment_status: 'approved',
-      notes: currentNotes + logEntry
-    }
+  // Notificar al STAFF
+  createNotification({
+    title: 'Pago Aprobado Manualmente',
+    message: `El pedido #${saleId} fue validado por ${userName}.`,
+    type: 'Pago Aprobado',
+    link: `/admin/pedidos`
+  });
+
+  // Notificar al CLIENTE
+  createNotification({
+    title: '¡Pago Validado!',
+    message: `Tu pago para el pedido #${saleId} ha sido aprobado manualmente.`,
+    type: 'Pago Aprobado',
+    userId: sale.user_id,
+    link: `/profile`
   });
 
   return res.json({ message: "Pago aprobado exitosamente", sale_id: saleId, status: "approved" });
@@ -476,6 +491,23 @@ salesRouter.put('/online/:id/cancel', authenticate, requireRole('admin', 'webmas
       });
     }
   }
+
+  // Notificar al STAFF
+  createNotification({
+    title: 'Orden Cancelada',
+    message: `El pedido #${saleId} ha sido cancelado y el stock regresado al inventario.`,
+    type: 'Venta Cancelada',
+    link: `/admin/pedidos`
+  });
+
+  // Notificar al CLIENTE
+  createNotification({
+    title: 'Pedido Cancelado',
+    message: `Tu pedido #${saleId} ha sido cancelado por falta de pago o solicitud manual.`,
+    type: 'Venta Cancelada',
+    userId: sale.user_id,
+    link: `/profile`
+  });
 
   return res.json({ message: "Orden cancelada y stock devuelto exitosamente" });
 });

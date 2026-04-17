@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import { createNotification } from '../services/notificationService';
 
 export const shippingRouter = Router();
 
@@ -213,6 +214,56 @@ shippingRouter.put('/:id/status', authenticate, requireRole('admin', 'webmaster'
 
       return shipment;
     });
+
+    // ─── SISTEMA DE NOTIFICACIONES GOBERNABLES (Desde Panel de Control) ───
+    try {
+      const saleWithUser = await prisma.sales.findUnique({
+        where: { id: targetSaleId },
+        include: { users: true }
+      });
+
+      if (saleWithUser) {
+        // 1. NOTIFICACIÓN AL CLIENTE (Siempre personal)
+        if (upperStatus === 'SHIPPED') {
+          createNotification({
+            title: '¡Tu pedido va en camino!',
+            message: `La orden #${targetSaleId} ha salido de nuestro almacén.`,
+            type: 'Envío en Ruta',
+            userId: saleWithUser.user_id,
+            link: '/profile'
+          });
+        } else if (upperStatus === 'PICKUP') {
+          createNotification({
+            title: 'Listo para Recolección',
+            message: `Tu pedido #${targetSaleId} ya te espera en nuestra sucursal.`,
+            type: 'Listo para Pick-up',
+            userId: saleWithUser.user_id,
+            link: '/profile'
+          });
+        }
+
+        // 2. NOTIFICACIÓN AL STAFF (Gobernada por el Panel /admin/notifications-control)
+        if (upperStatus === 'DELIVERED') {
+          // El servicio buscará qué roles tienen habilitado 'Entrega Final'
+          createNotification({
+            title: '¡Venta Entregada!',
+            message: `El pedido #${targetSaleId} ha sido entregado satisfactoriamente.`,
+            type: 'Entrega Final',
+            link: '/admin/envios'
+          });
+        } else if (upperStatus === 'RETURNED') {
+          // El servicio buscará qué roles tienen habilitado 'Incidencia Logística'
+          createNotification({
+            title: '⚠️ Incidencia: Paquete regresó',
+            message: `Atención: El pedido #${targetSaleId} tuvo una incidencia y regresó al almacén.`,
+            type: 'Incidencia Logística',
+            link: '/admin/envios'
+          });
+        }
+      }
+    } catch (notifErr) {
+      console.warn('[NOTIF ERROR] No se pudo procesar la notificación gobernada:', notifErr);
+    }
 
     return res.json(result);
   } catch (error: any) {

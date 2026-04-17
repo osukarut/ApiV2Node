@@ -9,6 +9,7 @@ import {
   sendWelcomeEmail,
   sendEmailVerification,
 } from '../services/emailService';
+import { createNotification } from '../services/notificationService';
 
 export const authRouter = Router();
 
@@ -239,15 +240,23 @@ authRouter.put('/users/:id', authenticate, requireRole('admin', 'webmaster'), as
 
   const { full_name, role, email, is_active } = req.body;
 
-  // Notificación si cambia el rol
+  // ─── AUDITORÍA DE PROMOCIÓN DE ROL ───
   if (role && role !== target.role) {
-    await prisma.notifications.create({
-      data: {
-        user_id: target.id,
-        title: 'Cambio de Rol',
-        message: `Tu rol en Biosäni ha sido actualizado a: ${role}.`,
-        type: 'info',
-      },
+    // 1. Notificación Personal al usuario afectado
+    createNotification({
+      title: 'Tu Rol ha Cambiado',
+      message: `Tu nivel de acceso en BioSäni ha sido actualizado a: ${role.toUpperCase()}.`,
+      type: 'Promoción de Rol',
+      userId: target.id,
+      link: '/profile'
+    });
+
+    // 2. Notificación de Auditoría para el Staff (Gobernada por panel)
+    createNotification({
+      title: 'Promoción de Usuario',
+      message: `${req.user?.full_name || req.user?.email} cambió el rol de ${target.full_name || target.email} de ${target.role} a ${role}.`,
+      type: 'Promoción de Rol',
+      link: '/admin/usuarios'
     });
   }
 

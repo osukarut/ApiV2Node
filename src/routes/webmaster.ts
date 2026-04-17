@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import nodemailer from 'nodemailer';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole, requirePermission } from '../middleware/auth';
+import { createNotification } from '../services/notificationService';
 
 export const webmasterRouter = Router();
 
@@ -167,6 +168,14 @@ webmasterRouter.put('/site-config', authenticate, requireRole('webmaster'), asyn
   } else {
     config = await prisma.site_config.update({ where: { id: config.id }, data: req.body });
   }
+
+  createNotification({
+    title: 'Ajuste de Diseño (SEO/Sitio)',
+    message: `El usuario ${req.user?.full_name || req.user?.email} actualizó la configuración general o SEO del sitio.`,
+    type: 'Cambio de Diseño',
+    link: '/admin/settings'
+  });
+
   return res.json(config);
 });
 
@@ -193,6 +202,14 @@ webmasterRouter.put('/payment-config/:id', authenticate, requirePermission('conf
     where: { id: Number(req.params.id) },
     data: { ...rest, provider: provider_name }
   });
+
+  createNotification({
+    title: '⚠️ Seguridad: Pasarela de Pagos',
+    message: `¡Atención! ${req.user?.full_name || req.user?.email} modificó las credenciales de pago (${updated.provider}).`,
+    type: 'Seguridad de Pagos',
+    link: '/admin/settings'
+  });
+
   return res.json(updated);
 });
 
@@ -243,6 +260,14 @@ webmasterRouter.put('/email-config/:id', authenticate, requirePermission('config
     await prisma.email_credentials.updateMany({ where: { id: { not: Number(req.params.id) } }, data: { is_active: false } });
   }
   const cred = await prisma.email_credentials.update({ where: { id: Number(req.params.id) }, data: req.body });
+
+  createNotification({
+    title: 'Ajuste de Correo (SMTP)',
+    message: `${req.user?.full_name || req.user?.email} actualizó las credenciales del servidor de correos.`,
+    type: 'Ajuste de SMTP',
+    link: '/admin/settings'
+  });
+
   return res.json(cred);
 });
 
@@ -368,6 +393,14 @@ webmasterRouter.put('/media/carousel/reorder', authenticate, requirePermission('
 
 webmasterRouter.put('/media/carousel/:id', authenticate, requirePermission('config:banners'), async (req: Request, res: Response) => {
   const item = await prisma.media.update({ where: { id: Number(req.params.id) }, data: req.body });
+
+  createNotification({
+    title: 'Banner Actualizado',
+    message: `Se ha modificado una imagen del carrusel principal por ${req.user?.full_name || req.user?.email}.`,
+    type: 'Cambio de Banner',
+    link: '/admin/banners'
+  });
+
   return res.json(item);
 });
 

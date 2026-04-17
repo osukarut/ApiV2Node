@@ -3,37 +3,96 @@ import prisma from '../lib/prisma';
 export async function createNotification(data: {
   title: string;
   message: string;
-  type: string; // Debe coincidir con notification_configs.notification_type
+  type: string; 
   userId?: number;
   targetRole?: string;
   link?: string;
 }) {
   try {
-    // 1. Crear en DB
-    await prisma.notifications.create({
-      data: {
-        title: data.title,
-        message: data.message,
-        type: data.type,
-        user_id: data.userId || null,
-        target_role: data.targetRole || null,
-        link: data.link || null,
+    const { io } = require('../server');
+
+    // 1. DETERMINAR SI EL DESTINATARIO TIENE PERMISO (Gobernabilidad)
+    // Buscamos el rol del destinatario (si es userId) o los roles configurados
+    
+    if (data.userId) {
+      // Caso: Notificación personal a un usuario específico
+      const user = await prisma.users.findUnique({ where: { id: data.userId }, select: { role: true } });
+      if (!user) return;
+
+      // Verificamos si el rol de este usuario tiene activado este tipo de notificación
+      const config = await prisma.notification_configs.findFirst({
+        where: {
+          role: user.role,
+          notification_type: data.type,
+          is_enabled: true
+        }
+      });
+
+      // Si no tiene el interruptor encendido para su rol, NO se le envía nada.
+      if (!config) {
+        console.log(`[NOTIF] El usuario ${data.userId} (Rol: ${user.role}) tiene desactivada la notif tipo '${data.type}'.`);
+        return;
+      }
+
+      // Procedemos a crear la notificación personal
+      await prisma.notifications.create({
+        data: {
+          title: data.title,
+          message: data.message,
+          type: data.type,
+          user_id: data.userId,
+          link: data.link || null,
+        }
+      });
+
+      if (io) {
+        io.emit(`notification_user_${data.userId}`, { 
+            title: data.title, 
+            message: data.message, 
+            link: data.link 
+        });
+      }
+      return;
+    }
+
+    // 2. CASO: NOTIFICACIÓN POR ROLES (Alertas de Sistema / Staff)
+    const configs = await prisma.notification_configs.findMany({
+      where: {
+        notification_type: data.type,
+        is_enabled: true
       }
     });
 
-    // 2. Emitir vía Socket.io (Tiempo Real)
-    const { io } = require('../server');
-    if (io) {
-      io.emit('notification', {
-        title: data.title,
-        message: data.message,
-        type: data.type,
-        user_id: data.userId,
-        target_role: data.targetRole,
-        link: data.link
-      });
+    if (configs.length === 0 && !data.targetRole) return;
+
+    const rolesToNotify = configs.map(c => c.role);
+    if (data.targetRole && !rolesToNotify.includes(data.targetRole)) {
+      rolesToNotify.push(data.targetRole);
     }
+
+    for (const role of rolesToNotify) {
+      await prisma.notifications.create({
+        data: {
+          title: data.title,
+          message: data.message,
+          type: data.type,
+          target_role: role,
+          link: data.link || null,
+        }
+      });
+
+      if (io) {
+        // Emitir a los sockets escuchando este rol
+        io.emit(`notification_role_${role}`, {
+          title: data.title,
+          message: data.message,
+          type: data.type,
+          link: data.link
+        });
+      }
+    }
+
   } catch (err) {
-    console.error('[NOTIFICACION] Error al crear:', err);
+    console.error('[NOTIFICACION] Error de Gobernabilidad:', err);
   }
 }

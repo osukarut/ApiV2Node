@@ -112,17 +112,9 @@ inventoryRouter.post('/', authenticate, requireRole('admin', 'webmaster'), uploa
     });
 
     createNotification({
-      title: 'Producto Agregado',
-      message: `El producto "${name}" ha sido agregado al catálogo.`,
+      title: 'Nuevo Producto en Catálogo',
+      message: `El producto "${name}" (SKU: ${sku}) ha sido agregado exitosamente.`,
       type: 'Producto Agregado',
-      targetRole: 'admin',
-      link: `/admin/productos`
-    });
-    createNotification({
-      title: 'Producto Agregado',
-      message: `Nuevo producto: ${name}. SKUs: ${sku}`,
-      type: 'Producto Agregado',
-      targetRole: 'webmaster',
       link: `/admin/productos`
     });
 
@@ -147,6 +139,14 @@ inventoryRouter.put('/:id', authenticate, requireRole('admin', 'webmaster', 'emp
       data: safeData,
       include: { product_images: true },
     });
+
+    createNotification({
+      title: 'Producto Actualizado',
+      message: `El producto "${product.name}" (SKU: ${product.sku}) fue modificado por ${req.user?.full_name || req.user?.email}.`,
+      type: 'Producto Actualizado',
+      link: `/admin/productos`
+    });
+
     return res.json(product);
   } catch (err: any) {
     return res.status(400).json({ detail: err.message });
