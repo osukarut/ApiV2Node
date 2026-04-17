@@ -339,12 +339,12 @@ webmasterRouter.get('/media/carousel', async (req: Request, res: Response) => {
   return res.json(items);
 });
 
-webmasterRouter.get('/media/carousel/all', authenticate, requirePermission('config:home'), async (req: Request, res: Response) => {
+webmasterRouter.get('/media/carousel/all', authenticate, requirePermission('config:banners'), async (req: Request, res: Response) => {
   const items = await prisma.media.findMany({ where: { type: 'carousel' }, orderBy: { position: 'asc' } });
   return res.json(items);
 });
 
-webmasterRouter.post('/media/carousel', authenticate, requirePermission('config:home'), async (req: Request, res: Response) => {
+webmasterRouter.post('/media/carousel', authenticate, requirePermission('config:banners'), async (req: Request, res: Response) => {
   const maxPos = await prisma.media.count({ where: { type: 'carousel' } });
   const item = await prisma.media.create({
     data: {
@@ -357,7 +357,7 @@ webmasterRouter.post('/media/carousel', authenticate, requirePermission('config:
   return res.status(201).json(item);
 });
 
-webmasterRouter.put('/media/carousel/reorder', authenticate, requirePermission('config:home'), async (req: Request, res: Response) => {
+webmasterRouter.put('/media/carousel/reorder', authenticate, requirePermission('config:banners'), async (req: Request, res: Response) => {
   const { order } = req.body; // Array de IDs
   for (let i = 0; i < order.length; i++) {
     await prisma.media.update({ where: { id: order[i] }, data: { position: i } });
@@ -366,12 +366,12 @@ webmasterRouter.put('/media/carousel/reorder', authenticate, requirePermission('
   return res.json(items);
 });
 
-webmasterRouter.put('/media/carousel/:id', authenticate, requirePermission('config:home'), async (req: Request, res: Response) => {
+webmasterRouter.put('/media/carousel/:id', authenticate, requirePermission('config:banners'), async (req: Request, res: Response) => {
   const item = await prisma.media.update({ where: { id: Number(req.params.id) }, data: req.body });
   return res.json(item);
 });
 
-webmasterRouter.delete('/media/carousel/:id', authenticate, requirePermission('config:home'), async (req: Request, res: Response) => {
+webmasterRouter.delete('/media/carousel/:id', authenticate, requirePermission('config:banners'), async (req: Request, res: Response) => {
   await prisma.media.delete({ where: { id: Number(req.params.id) } });
   return res.json({ message: 'Item de carrusel eliminado' });
 });

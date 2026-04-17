@@ -209,7 +209,7 @@ authRouter.put('/me', authenticate, async (req: Request, res: Response) => {
 // ─── GET /api/v1/auth/users (Admin) ──────────────────────────
 authRouter.get('/users', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
   const { search, skip = 0, limit = 50 } = req.query;
-  const where: any = { is_active: true };
+  const where: any = {}; // Mostrar todos los usuarios para poder administrarlos
   if (search) {
     where.OR = [
       { email: { contains: String(search) } },
@@ -275,38 +275,10 @@ authRouter.post('/users/:id/change-password', authenticate, requireRole('admin',
   return res.json({ message: 'Contraseña actualizada exitosamente' });
 });
 
-// ─── GET /api/v1/auth/permissions (Webmaster/Admin con Permiso) ────────────────
-authRouter.get('/permissions', authenticate, requirePermission('permissions:manage'), async (req: Request, res: Response) => {
-  const perms = await prisma.permissions.findMany();
-  return res.json(perms);
-});
-
-// ─── GET /api/v1/auth/roles/:role/permissions (Webmaster/Admin con Permiso) ────
-authRouter.get('/roles/:role/permissions', authenticate, requirePermission('permissions:manage'), async (req: Request, res: Response) => {
-  const rolePerms = await prisma.role_permissions.findMany({
-    where: { role: req.params.role },
-    include: { permission: true },
-  });
-  return res.json({ role: req.params.role, permissions: rolePerms.map((rp: any) => rp.permission.code) });
-});
-
-// ─── POST /api/v1/auth/roles/:role/permissions (Webmaster/Admin con Permiso) ───
-authRouter.post('/roles/:role/permissions', authenticate, requirePermission('permissions:manage'), async (req: Request, res: Response) => {
-  const { permissions } = req.body; // array de codes
-  const role = req.params.role;
-
-  // Eliminar permisos actuales del rol
-  await prisma.role_permissions.deleteMany({ where: { role } });
-
-  // Agregar los nuevos
-  for (const code of permissions) {
-    const perm = await prisma.permissions.findUnique({ where: { code } });
-    if (perm) {
-      await prisma.role_permissions.create({ data: { role, permission_id: perm.id } });
-    }
-  }
-
-  return res.json({ message: `Permisos actualizados para el rol ${role}` });
+// ─── GET /api/v1/auth/smtp-status ────────────────────────────
+authRouter.get('/smtp-status', async (req: Request, res: Response) => {
+  const cred = await prisma.email_credentials.findFirst({ where: { is_active: true } });
+  return res.json({ smtp_active: !!cred });
 });
 
 // ─── GET /api/v1/auth/smtp-status ────────────────────────────

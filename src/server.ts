@@ -20,6 +20,7 @@ import { wishlistRouter } from './routes/wishlist';
 import { uploadsRouter } from './routes/uploads';
 import { emailTemplatesRouter } from './routes/emailTemplates';
 import { bulkUploadRouter } from './routes/bulk-upload';
+import { rolesRouter } from './routes/roles';
 
 // Servicios
 import { cancelPendingOrders } from './services/cronService';
@@ -28,7 +29,7 @@ dotenv.config();
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, {
+export const io = new Server(server, {
   cors: {
     origin: '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
@@ -52,7 +53,8 @@ app.use((req: any, res, next) => {
 
 // ─── REGISTRO DE RUTAS (CONCORDANCIA TOTAL CON EL FRONTEND) ───
 
-// 1. Rutas de Configuración Global (Fundamentales para el diseño)
+// 1. Rutas de Configuración Global y Roles (Prioridad Alta)
+app.use('/api/v1/roles', rolesRouter); 
 app.use('/api/v1', webmasterRouter); 
 
 // 2. Rutas de Negocio

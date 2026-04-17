@@ -5,6 +5,22 @@ import { authenticate, requireRole } from '../middleware/auth';
 export const shippingRouter = Router();
 
 // ─── POST /api/v1/shipping/quote (COTIZACIÓN AUTOMÁTICA) ──────
+// "?"?"? GET /api/v1/shipping/repartidors (Para asignacin en envos) "?"?"?
+shippingRouter.get('/repartidors', authenticate, requireRole('admin', 'webmaster', 'empleado', 'repartidor'), async (req: Request, res: Response) => {
+  try {
+    const repartidors = await prisma.users.findMany({
+      where: {
+        role: 'repartidor',
+        is_active: true
+      },
+      select: { id: true, email: true, full_name: true }
+    });
+    return res.json(repartidors);
+  } catch (error: any) {
+    return res.status(500).json({ detail: 'Error al obtener repartidores' });
+  }
+});
+
 shippingRouter.post('/quote', async (req: Request, res: Response) => {
   const { zip, subtotal, total } = req.body;
   const amount = Number(subtotal || total || 0);
@@ -13,7 +29,7 @@ shippingRouter.post('/quote', async (req: Request, res: Response) => {
   try {
     // 1. Buscar todas las zonas activas
     const zones = await prisma.shipping_zones.findMany({ where: { is_active: true } });
-    
+
     // 2. Encontrar la zona que coincida con el CP
     let matchedZone = zones.find(zone => {
       // Por lista explícita
@@ -62,8 +78,8 @@ shippingRouter.post('/quote', async (req: Request, res: Response) => {
 
 // ─── GET /api/v1/shipping/shipments (LOGÍSTICA BASADA EN VENTAS REALES) ───
 shippingRouter.get('/shipments', authenticate, requireRole('admin', 'webmaster', 'empleado', 'repartidor'), async (req: Request, res: Response) => {
-  const { status } = req.query;
-  
+  const { status, search } = req.query;
+
   try {
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
@@ -74,10 +90,17 @@ shippingRouter.get('/shipments', authenticate, requireRole('admin', 'webmaster',
       where: {
         created_at: { gte: thirtyDaysAgo },
         // Si el usuario filtra por estatus, lo buscamos en shipping_status de la venta
-        ...(status && status !== 'all' ? { shipping_status: String(status).toLowerCase() } : {})
+        ...(status && status !== 'all' ? { shipping_status: String(status).toLowerCase() } : {}),
+        // Filtro por búsqueda (ID o Email)
+        ...(search ? {
+          OR: [
+            !isNaN(Number(search)) ? { id: Number(search) } : null,
+            { users: { email: { contains: String(search) } } }
+          ].filter(Boolean) as any
+        } : {})
       },
       include: {
-        users: { select: { id: true, email: true, full_name: true } },
+        users: { select: { id: true, email: true, full_name: true, phone: true } },
         sale_details: {
           include: { products: { select: { name: true, sku: true } } }
         },
@@ -99,6 +122,8 @@ shippingRouter.get('/shipments', authenticate, requireRole('admin', 'webmaster',
       sales: {
         ...sale,
         total_amount: Number(sale.total_amount),
+        // FUSIONAMOS NOTAS: Financieras (sale.notes) + Logsticas (shipment.notes)
+        all_notes: `${sale.notes || ""}\n${sale.shipments?.notes || ""}`.trim(),
         sale_details: sale.sale_details.map(d => ({
           ...d,
           unit_price: Number(d.unit_price),
@@ -133,6 +158,29 @@ shippingRouter.put('/:id/status', authenticate, requireRole('admin', 'webmaster'
     if (!targetSaleId) return res.status(400).json({ detail: "ID de Pedido no proporcionado" });
 
     const result = await prisma.$transaction(async (tx) => {
+      // 0. Obtener estado actual para la bitácora acumulativa
+      const currentShipment = await tx.shipments.findUnique({ where: { sale_id: targetSaleId } });
+      const userName = req.user!.full_name || req.user!.email;
+      const userRole = req.user!.role.toUpperCase();
+      const timestamp = new Date().toLocaleString('es-MX', { hour12: false });
+
+      const statusLabels: Record<string, string> = {
+        'PROCESSING': 'EMPAQUETADO/PREPARACIÓN',
+        'SHIPPED': 'ENVIADO/DESPACHADO',
+        'PICKUP': 'LISTO EN MOSTRADOR',
+        'DELIVERED': 'ENTREGADO AL CLIENTE',
+        'RETURNED': 'DEVUELTO A ALMACÉN',
+        'CANCELLED': 'ORDEN CANCELADA'
+      };
+
+      const actionLabel = statusLabels[upperStatus] || upperStatus;
+      const logEntry = `[${timestamp}] FASE: ${actionLabel} - Responsable: ${userName} (${userRole})`;
+      const noteToSave = notes ? `${notes}\n---\n${logEntry}` : logEntry;
+
+      const finalNotes = currentShipment?.notes
+        ? `${currentShipment.notes}\n${noteToSave}`
+        : noteToSave;
+
       // 1. Asegurar registro en Shipments
       const shipment = await tx.shipments.upsert({
         where: { sale_id: targetSaleId },
@@ -141,13 +189,13 @@ shippingRouter.put('/:id/status', authenticate, requireRole('admin', 'webmaster'
           status: upperStatus,
           tracking_code,
           carrier,
-          notes: notes || `Iniciado por: ${req.user!.email}`
+          notes: finalNotes
         },
         update: {
           status: upperStatus,
           tracking_code,
           carrier,
-          notes: notes,
+          notes: finalNotes,
           updated_at: new Date()
         }
       });

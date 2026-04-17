@@ -407,6 +407,7 @@ salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Re
             data: { 
               payment_status: 'approved',
               mp_payment_id: String(approvedPayment.id),
+              notes: `[SISTEMA] Pago validado vía Sincronización Automática. Ref: ${approvedPayment.id}`,
               updated_at: new Date()
             }
           });
@@ -440,9 +441,16 @@ salesRouter.put('/online/:id/approve', authenticate, requireRole('admin', 'webma
   const sale = await prisma.sales.findUnique({ where: { id: saleId } });
   if (!sale) return res.status(404).json({ detail: 'Venta no encontrada' });
 
+  const userName = req.user!.full_name || req.user!.email;
+  const currentNotes = sale.notes || "";
+  const logEntry = `\n[${new Date().toLocaleString('es-MX')}] Pago validado manualmente por ${userName} (${req.user!.role.toUpperCase()}).`;
+
   await prisma.sales.update({
     where: { id: saleId },
-    data: { payment_status: 'approved' }
+    data: { 
+      payment_status: 'approved',
+      notes: currentNotes + logEntry
+    }
   });
 
   return res.json({ message: "Pago aprobado exitosamente", sale_id: saleId, status: "approved" });
@@ -529,6 +537,7 @@ salesRouter.post('/webhook', async (req: Request, res: Response) => {
           data: { 
             payment_status: 'approved',
             mp_payment_id: String(paymentId),
+            notes: (sale?.notes || "") + `\n[SISTEMA] Pago validado automáticamente vía Webhook de Mercado Pago. Ref: ${paymentId}`,
             updated_at: new Date()
           },
           include: { 

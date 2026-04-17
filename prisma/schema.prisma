@@ -246,6 +246,16 @@ model role_permissions {
   @@index([permission_id], map: "permission_id")
 }
 
+model roles {
+  id           Int      @id @default(autoincrement())
+  name         String   @unique @db.VarChar(50)
+  display_name String   @db.VarChar(100)
+  description  String?  @db.Text
+  is_active    Boolean  @default(true)
+  created_at   DateTime @default(now())
+  updated_at   DateTime? @db.DateTime(0)
+}
+
 model sale_details {
   id         Int       @id @default(autoincrement())
   sale_id    Int?

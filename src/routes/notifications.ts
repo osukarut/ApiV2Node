@@ -6,18 +6,19 @@ export const notificationsRouter = Router();
 
 // ─── GET /api/v1/notifications/configs ──────────────────────
 notificationsRouter.get('/configs', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
-  let configs = await (prisma as any).notification_configs.findMany();
-  
-  // Auto-seed si está vacía (Siguiendo lógica de seed_notifications.py de V1)
-  if (configs.length === 0) {
+  try {
+    // 1. Obtener Roles Reales y tipos actuales
+    const allRoles = await prisma.roles.findMany({ where: { is_active: true } });
+    const currentConfigs = await (prisma as any).notification_configs.findMany();
+    
     const notifTypes = [
         "Orden Creada", "Nueva Venta Online", "Venta en Tienda", "Actualización de Envío",
         "Entrada de Inventario", "Producto Agregado", "Producto Actualizado", "Nueva Categoría",
         "Carga Masiva de Productos", "Stock Bajo", "Cambio de Rol", "Nueva Reseña", "Nueva Calificación"
     ];
-    
-    const roles = ["webmaster", "admin", "empleado", "repartidor", "customer"];
-    
+
+    // 2. Identificar si faltan combinaciones (Role x Type)
+    const missingData = [];
     const defaults: Record<string, string[]> = {
         "customer": ["Orden Creada", "Actualización de Envío", "Cambio de Rol"],
         "repartidor": ["Nueva Venta Online", "Actualización de Envío", "Orden Creada"],
@@ -25,20 +26,40 @@ notificationsRouter.get('/configs', authenticate, requireRole('admin', 'webmaste
         "admin": notifTypes,
         "webmaster": notifTypes
     };
-    
-    const seedData = [];
-    for (const role of roles) {
+
+    for (const role of allRoles) {
         for (const type of notifTypes) {
-            const isEnabled = (defaults[role] || []).includes(type);
-            seedData.push({ role, notification_type: type, is_enabled: isEnabled });
+            // Comparación insensible para evitar fallos por capitalización
+            const exists = currentConfigs.find((c: any) => 
+                c.role.toLowerCase() === role.name.toLowerCase() && 
+                c.notification_type === type
+            );
+            
+            if (!exists) {
+                const isEnabledByDefault = (defaults[role.name.toLowerCase()] || []).includes(type);
+                missingData.push({ 
+                    role: role.name, 
+                    notification_type: type, 
+                    is_enabled: isEnabledByDefault 
+                });
+            }
         }
     }
-    
-    await (prisma as any).notification_configs.createMany({ data: seedData });
-    configs = await (prisma as any).notification_configs.findMany();
+
+    // 3. Insertar faltantes si existen
+    if (missingData.length > 0) {
+        await (prisma as any).notification_configs.createMany({ data: missingData });
+    }
+
+    // 4. Devolver todo actualizado
+    const finalConfigs = await (prisma as any).notification_configs.findMany({
+        orderBy: [{ role: 'asc' }, { notification_type: 'asc' }]
+    });
+
+    return res.json(finalConfigs);
+  } catch (error: any) {
+    return res.status(500).json({ detail: error.message });
   }
-  
-  return res.json(configs);
 });
 
 // ─── PUT /api/v1/notifications/configs/:id ──────────────────

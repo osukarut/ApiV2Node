@@ -21,8 +21,18 @@ export async function createNotification(data: {
       }
     });
 
-    // 2. En el futuro aquí se puede emitir vía WebSocket
-    // console.log(`[NOTIFICACION] Creada: ${data.title} (${data.type})`);
+    // 2. Emitir vía Socket.io (Tiempo Real)
+    const { io } = require('../server');
+    if (io) {
+      io.emit('notification', {
+        title: data.title,
+        message: data.message,
+        type: data.type,
+        user_id: data.userId,
+        target_role: data.targetRole,
+        link: data.link
+      });
+    }
   } catch (err) {
     console.error('[NOTIFICACION] Error al crear:', err);
   }
