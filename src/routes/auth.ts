@@ -8,6 +8,7 @@ import { authenticate, requireRole, requirePermission } from '../middleware/auth
 import {
   sendWelcomeEmail,
   sendEmailVerification,
+  sendPasswordResetEmail,
 } from '../services/emailService';
 import { createNotification } from '../services/notificationService';
 
@@ -230,6 +231,45 @@ authRouter.get('/users', authenticate, requireRole('admin', 'webmaster'), async 
   return res.json(users);
 });
 
+// ─── POST /api/v1/auth/admin-create-user (Admin) ─────────────
+authRouter.post('/admin-create-user', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+  console.log('[AUTH] Petición de creación administrativa recibida');
+  try {
+    const { email, password, full_name, role } = req.body;
+    if (!email || !password || !role) return res.status(400).json({ detail: 'Datos incompletos' });
+
+    const existing = await prisma.users.findUnique({ where: { email } });
+    if (existing) return res.status(400).json({ detail: 'Email ya registrado' });
+
+    const hashed = await bcrypt.hash(password, 10);
+    
+    const user = await prisma.users.create({
+      data: {
+        email,
+        hashed_password: hashed,
+        full_name,
+        role: role.toLowerCase(),
+        is_verified: true, // AUTO-VERIFICADO por admin
+        is_active: true
+      }
+    });
+
+    createNotification({
+        title: 'Nuevo Usuario Creado (Admin)',
+        message: `${req.user?.full_name || req.user?.email} creó la cuenta de ${full_name} con rol ${role.toUpperCase()}.`,
+        type: 'Audit',
+        link: '/admin/usuarios'
+    });
+
+    // Enviar correo de bienvenida directo
+    sendWelcomeEmail(email, full_name || email).catch(console.error);
+
+    return res.status(201).json({ message: 'Usuario creado exitosamente', user_id: user.id });
+  } catch (err: any) {
+    return res.status(500).json({ detail: err.message });
+  }
+});
+
 // ─── PUT /api/v1/auth/users/:id (Admin) ──────────────────────
 authRouter.put('/users/:id', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
   const target = await prisma.users.findUnique({ where: { id: Number(req.params.id) } });
@@ -294,4 +334,64 @@ authRouter.get('/smtp-status', async (req: Request, res: Response) => {
 authRouter.get('/smtp-status', async (req: Request, res: Response) => {
   const cred = await prisma.email_credentials.findFirst({ where: { is_active: true } });
   return res.json({ smtp_active: !!cred });
+});
+// ─── POST /api/v1/auth/forgot-password ───────────────────────
+authRouter.post('/forgot-password', async (req: Request, res: Response) => {
+  const { email } = req.body;
+  if (!email) return res.status(400).json({ detail: 'Email es requerido' });
+
+  const user = await prisma.users.findUnique({ where: { email } });
+  if (!user) {
+    // Por seguridad, no decimos si el usuario existe o no, pero retornamos éxito simulado
+    return res.json({ message: 'Si el correo existe, se ha enviado un código de recuperación' });
+  }
+
+  const code = generateCode();
+  const expires = codeExpiry();
+
+  await prisma.users.update({
+    where: { email },
+    data: { verification_code: code, verification_code_expires_at: expires }
+  });
+
+  // Usamos el mismo template de verificación pero con contexto de reset
+  sendPasswordResetEmail(email, user.full_name || email, code).catch(console.error);
+
+  return res.json({ message: 'Se ha enviado un código de recuperación a tu correo' });
+});
+
+// ─── POST /api/v1/auth/reset-password ────────────────────────
+authRouter.post('/reset-password', async (req: Request, res: Response) => {
+  const { email, code, new_password } = req.body;
+  if (!email || !code || !new_password) return res.status(400).json({ detail: 'Datos incompletos' });
+
+  const user = await prisma.users.findUnique({ where: { email } });
+  if (!user || user.verification_code !== code) {
+    return res.status(400).json({ detail: 'Código o email incorrectos' });
+  }
+
+  if (!user.verification_code_expires_at || user.verification_code_expires_at < new Date()) {
+    return res.status(400).json({ detail: 'El código ha expirado' });
+  }
+
+  const hashed = await bcrypt.hash(new_password, 10);
+  await prisma.users.update({
+    where: { email },
+    data: { 
+      hashed_password: hashed, 
+      verification_code: null, 
+      verification_code_expires_at: null,
+      is_verified: true // Si resetea contraseña, validamos su correo de una vez
+    }
+  });
+
+  createNotification({
+    title: 'Nueva Contraseña Establecida',
+    message: 'Has actualizado tu contraseña correctamente.',
+    type: 'Security',
+    userId: user.id,
+    link: '/login'
+  });
+
+  return res.json({ message: 'Contraseña actualizada exitosamente' });
 });

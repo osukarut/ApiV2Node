@@ -1,189 +1,207 @@
 import nodemailer from 'nodemailer';
+import prisma from '../lib/prisma';
 
-// ─── Configurar Transporter ───────────────────────────────────
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: parseInt(process.env.SMTP_PORT || '587'),
-  secure: false,
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASSWORD,
-  },
-});
+/**
+ * Helper para renderizar variables en el template (Ej: {{full_name}} -> Juan Perez)
+ */
+function renderContent(template: string, context: Record<string, any>): string {
+  let rendered = template;
+  for (const [key, value] of Object.entries(context)) {
+    const regex = new RegExp(`{{${key}}}`, 'g');
+    rendered = rendered.replace(regex, String(value || ''));
+  }
+  return rendered;
+}
 
-const FROM = `"${process.env.EMAIL_FROM_NAME || 'Biosani'}" <${process.env.EMAIL_FROM || 'noreply@tiendaenlineabiosani.com'}>`;
+/**
+ * Obtiene la plantilla de la DB o retorna un fallback hardcodeado
+ */
+async function getCompiledTemplate(slug: string, context: Record<string, any>, defaultContent: string): Promise<{subject: string, html: string}> {
+  try {
+    const dbTemplate = await prisma.email_templates.findUnique({
+      where: { slug }
+    });
 
-// ─── Función base de envío ────────────────────────────────────
+    if (dbTemplate && dbTemplate.is_active) {
+      return {
+        subject: renderContent(dbTemplate.subject, context),
+        html: renderContent(dbTemplate.body_html, context)
+      };
+    }
+  } catch (e) {
+    console.warn(`[SMTP] No se pudo cargar template ${slug} de DB, usando fallback.`);
+  }
+
+  // Fallback con branding Biosäni
+  return {
+    subject: context.subject || 'Notificación BioSäni',
+    html: baseTemplate(renderContent(defaultContent, context))
+  };
+}
+
+/**
+ * Obtiene la configuración SMTP activa
+ */
+async function getTransporter() {
+  const activeCreds = await prisma.email_credentials.findFirst({
+    where: { is_active: true }
+  });
+
+  if (activeCreds) {
+    return {
+      transporter: nodemailer.createTransport({
+        host: activeCreds.smtp_server || activeCreds.smtp_host || '',
+        port: Number(activeCreds.smtp_port || 587),
+        secure: Number(activeCreds.smtp_port) === 465,
+        auth: {
+          user: activeCreds.smtp_username || activeCreds.smtp_user || '',
+          pass: activeCreds.smtp_password || activeCreds.smtp_pass || '',
+        },
+      }),
+      fromEmail: `"${activeCreds.sender_name || 'BioSäni'}" <${activeCreds.sender_email || 'noreply@biosani.mx'}>`
+    };
+  }
+
+  return {
+    transporter: nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port: parseInt(process.env.SMTP_PORT || '587'),
+      secure: process.env.SMTP_PORT === '465',
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+    }),
+    fromEmail: `"${process.env.EMAIL_FROM_NAME || 'BioSäni'}" <${process.env.EMAIL_FROM || 'noreply@biosani.mx'}>`
+  };
+}
+
 async function sendEmail(to: string, subject: string, html: string) {
   try {
-    await transporter.sendMail({ from: FROM, to, subject, html });
-    // console.log(`[EMAIL] Enviado a ${to}: ${subject}`);
+    const { transporter, fromEmail } = await getTransporter();
+    await transporter.sendMail({ from: fromEmail, to, subject, html });
   } catch (err: any) {
-    console.error(`[EMAIL] Error al enviar a ${to}:`, err.message);
+    console.error(`[SMTP ERROR] Falló envío a ${to}:`, err.message);
+    await prisma.transaction_logs.create({
+      data: {
+        level: 'error',
+        module: 'SMTP',
+        message: `Error enviando correo a ${to}: ${err.message}`,
+        payload: JSON.stringify({ subject })
+      }
+    }).catch(() => {});
   }
 }
 
-// ─── Plantilla Base HTML ──────────────────────────────────────
 function baseTemplate(content: string): string {
   return `
   <!DOCTYPE html>
   <html lang="es">
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <style>
-      body { font-family: 'Segoe UI', Arial, sans-serif; background: #f4f6f9; margin: 0; padding: 0; }
-      .wrapper { max-width: 600px; margin: 30px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
-      .header { background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%); padding: 32px; text-align: center; }
-      .header img { height: 50px; }
-      .header h1 { color: #ffffff; font-size: 22px; margin: 12px 0 0; letter-spacing: 1px; }
-      .body { padding: 32px; color: #333333; }
-      .body h2 { color: #1a1a2e; font-size: 20px; margin-bottom: 8px; }
-      .body p { line-height: 1.7; color: #555555; }
-      .badge { display: inline-block; padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; }
-      .badge-green  { background: #d1fae5; color: #065f46; }
-      .badge-red    { background: #fee2e2; color: #991b1b; }
-      .badge-blue   { background: #dbeafe; color: #1e40af; }
-      .badge-yellow { background: #fef3c7; color: #92400e; }
-      .btn { display: inline-block; margin: 20px 0; padding: 14px 28px; background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff !important; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 15px; }
-      .detail-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin: 20px 0; }
-      .detail-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #e2e8f0; }
-      .detail-row:last-child { border-bottom: none; font-weight: 700; }
-      .footer { background: #f8fafc; padding: 20px; text-align: center; color: #9ca3af; font-size: 12px; border-top: 1px solid #e5e7eb; }
+      body { font-family: -apple-system, sans-serif; background: #f1f5f9; margin: 0; padding: 0; }
+      .main { width: 100%; max-width: 600px; margin: 40px auto; background: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 15px rgba(0,0,0,0.1); }
+      .head { background: #0c4e8b; padding: 40px; text-align: center; color: white; }
+      .body { padding: 40px; color: #374151; line-height: 1.6; }
+      .footer { background: #f3f4f6; padding: 20px; text-align: center; color: #6b7280; font-size: 11px; }
+      .btn { display: inline-block; padding: 12px 24px; background: #0c4e8b; color: #ffffff !important; text-decoration: none; border-radius: 8px; font-weight: bold; margin: 20px 0; }
     </style>
   </head>
   <body>
-    <div class="wrapper">
-      <div class="header">
-        <h1>🦷 BioSäni</h1>
-      </div>
-      <div class="body">
-        ${content}
-      </div>
-      <div class="footer">
-        <p>© ${new Date().getFullYear()} BioSäni - Equipamiento Médico y Dental</p>
-        <p>Este correo fue generado automáticamente, por favor no respondas a este mensaje.</p>
-      </div>
+    <div class="main">
+      <div class="head"><h1>BIOSÄNI</h1></div>
+      <div class="body">${content}</div>
+      <div class="footer"><p>© ${new Date().getFullYear()} BioSäni Equipamiento Médico</p></div>
     </div>
   </body>
   </html>
   `;
 }
 
-// ─── 1. Correo de Bienvenida ──────────────────────────────────
+// ─── EXPORTS SINCRONIZADOS CON DB ───────────────────────────
+
 export async function sendWelcomeEmail(to: string, name: string) {
-  const content = `
-    <h2>¡Bienvenido a BioSäni, ${name}! 🎉</h2>
-    <p>Tu cuenta ha sido creada exitosamente. Ya puedes explorar nuestro catálogo de equipamiento médico y dental de alta calidad.</p>
-    <a href="https://tiendaenlineabiosani.com/shop" class="btn">Explorar Catálogo</a>
-    <p>Si tienes alguna pregunta, no dudes en contactarnos.</p>
+  const context = { full_name: name, site_url: 'https://tiendaenlineabiosani.com', subject: '¡Bienvenido a la comunidad Biosäni!' };
+  const defaultHtml = `
+    <h2>¡Hola, {{full_name}}!</h2>
+    <p>Es un placer recibirte en la familia Biosäni. Estamos comprometidos con brindarte la mejor calidad.</p>
+    <a href="{{site_url}}/login\" class=\"btn\">Acceder a mi Cuenta</a>
   `;
-  await sendEmail(to, '¡Bienvenido a BioSäni!', baseTemplate(content));
+  const { subject, html } = await getCompiledTemplate('welcome-email', context, defaultHtml);
+  await sendEmail(to, subject, html);
 }
 
-// ─── 2. Confirmación de Pedido ────────────────────────────────
-export async function sendOrderConfirmationEmail(
-  to: string,
-  name: string,
-  reference: string,
-  items: { name: string; quantity: number; unit_price: number }[],
-  total: number,
-  mpInitPoint?: string
-) {
-  const itemRows = items.map(i => `
-    <div class="detail-row">
-      <span>${i.name} x${i.quantity}</span>
-      <span>$${(i.unit_price * i.quantity).toFixed(2)} MXN</span>
-    </div>
-  `).join('');
-
-  const content = `
-    <h2>¡Tu pedido ha sido recibido! 📦</h2>
-    <p>Hola <strong>${name}</strong>, hemos recibido tu pedido correctamente.</p>
-    <span class="badge badge-yellow">⏳ Pendiente de Pago</span>
-    <div class="detail-box">
-      <div class="detail-row"><span><strong>Referencia</strong></span><span>#${reference}</span></div>
-      ${itemRows}
-      <div class="detail-row"><span><strong>Total</strong></span><span>$${total.toFixed(2)} MXN</span></div>
-    </div>
-    <p>⚠️ <strong>Importante:</strong> Tu pedido se reservará por <strong>48 horas</strong>. Si no se completa el pago en ese tiempo, será cancelado automáticamente y el stock liberado.</p>
-    ${mpInitPoint ? `<a href="${mpInitPoint}" class="btn">Completar Pago con Mercado Pago</a>` : ''}
+export async function sendOrderConfirmationEmail(to: string, name: string, reference: string, items: any[], total: number, mpInitPoint?: string) {
+  const context = { full_name: name, order_id: reference, total_amount: `$${total.toFixed(2)}`, site_url: 'https://tiendaenlineabiosani.com', subject: `¡Pedido Confirmado! #${reference} - Biosäni` };
+  const defaultHtml = `
+    <h2>¡Gracias por tu compra!</h2>
+    <p>Hola {{full_name}}, tu orden #{{order_id}} ha sido procesada con éxito.</p>
+    <p>Total: <strong>{{total_amount}}</strong></p>
+    ${mpInitPoint ? `<a href="${mpInitPoint}" class="btn">Pagar Ahora</a>` : ''}
   `;
-  await sendEmail(to, `BioSäni - Pedido recibido #${reference}`, baseTemplate(content));
+  const { subject, html } = await getCompiledTemplate('order-confirmation', context, defaultHtml);
+  await sendEmail(to, subject, html);
 }
 
-// ─── 3. Pago Confirmado ───────────────────────────────────────
 export async function sendPaymentConfirmedEmail(to: string, name: string, reference: string, total: number) {
-  const content = `
-    <h2>¡Pago confirmado! ✅</h2>
-    <p>Hola <strong>${name}</strong>, hemos confirmado el pago de tu pedido.</p>
-    <span class="badge badge-green">✅ Pago Aprobado</span>
-    <div class="detail-box">
-      <div class="detail-row"><span><strong>Referencia</strong></span><span>#${reference}</span></div>
-      <div class="detail-row"><span><strong>Total pagado</strong></span><span>$${total.toFixed(2)} MXN</span></div>
-    </div>
-    <p>Nuestro equipo está preparando tu pedido. Te notificaremos cuando esté en camino.</p>
-    <a href="https://tiendaenlineabiosani.com/profile" class="btn">Ver Mis Pedidos</a>
+  const context = { full_name: name, order_id: reference, total_amount: `$${total.toFixed(2)}`, site_url: 'https://tiendaenlineabiosani.com', subject: `Pago Acreditado #${reference}` };
+  const defaultHtml = `
+    <h2>¡Pago Confirmado! ✅</h2>
+    <p>Buenas noticias {{full_name}}, tu pago por la orden #{{order_id}} ha sido aprobado.</p>
   `;
-  await sendEmail(to, `BioSäni - ¡Pago confirmado! #${reference}`, baseTemplate(content));
+  // Usamos order-confirmation como slug si no tienes uno específico para pago, 
+  // pero buscaremos payment-confirmed por si lo creas después.
+  const { subject, html } = await getCompiledTemplate('payment-confirmed', context, defaultHtml);
+  await sendEmail(to, subject, html);
 }
 
-// ─── 4. Pedido Cancelado (Auto-cancelación 48h) ───────────────
 export async function sendOrderCancelledEmail(to: string, name: string, reference: string, reason: string = 'falta de pago') {
-  const content = `
-    <h2>Pedido cancelado ❌</h2>
-    <p>Hola <strong>${name}</strong>, lamentamos informarte que tu pedido ha sido cancelado.</p>
-    <span class="badge badge-red">❌ Cancelado</span>
-    <div class="detail-box">
-      <div class="detail-row"><span><strong>Referencia</strong></span><span>#${reference}</span></div>
-      <div class="detail-row"><span><strong>Motivo</strong></span><span>${reason}</span></div>
-    </div>
-    <p>El stock de los productos ha sido liberado. Si deseas, puedes realizar un nuevo pedido.</p>
-    <a href="https://tiendaenlineabiosani.com/shop" class="btn">Volver a la Tienda</a>
+  const context = { full_name: name, order_id: reference, reason, site_url: 'https://tiendaenlineabiosani.com', subject: `Pedido Cancelado #${reference}` };
+  const defaultHtml = `
+    <h2>Orden Cancelada</h2>
+    <p>Hola {{full_name}}, tu orden #{{order_id}} ha sido cancelada por: {{reason}}.</p>
   `;
-  await sendEmail(to, `BioSäni - Pedido cancelado #${reference}`, baseTemplate(content));
+  const { subject, html } = await getCompiledTemplate('order-cancelled-auto', context, defaultHtml);
+  await sendEmail(to, subject, html);
 }
 
-// ─── 5. Actualización de Envío ────────────────────────────────
-export async function sendShipmentUpdateEmail(
-  to: string,
-  name: string,
-  reference: string,
-  status: string,
-  trackingCode?: string,
-  carrier?: string
-) {
-  const statusLabels: Record<string, { label: string; badge: string; icon: string }> = {
-    PROCESSING:       { label: 'En preparación',    badge: 'badge-yellow', icon: '📦' },
-    IN_TRANSIT:       { label: 'En camino',          badge: 'badge-blue',   icon: '🚚' },
-    OUT_FOR_DELIVERY: { label: 'En reparto',         badge: 'badge-blue',   icon: '🏠' },
-    DELIVERED:        { label: 'Entregado',          badge: 'badge-green',  icon: '✅' },
-    FAILED:           { label: 'Entrega fallida',    badge: 'badge-red',    icon: '❌' },
+export async function sendShipmentUpdateEmail(to: string, name: string, reference: string, status: string, trackingCode?: string, carrier?: string) {
+  const context = { 
+    full_name: name, 
+    order_id: reference, 
+    tracking_number: trackingCode, 
+    courier_name: carrier,
+    tracking_link: 'https://tiendaenlineabiosani.com/profile',
+    site_url: 'https://tiendaenlineabiosani.com',
+    subject: `¡Tu pedido Biosäni va en camino! 🚚 #${reference}` 
   };
-  const info = statusLabels[status] || { label: status, badge: 'badge-blue', icon: '📬' };
-
-  const content = `
-    <h2>Actualización de tu envío ${info.icon}</h2>
-    <p>Hola <strong>${name}</strong>, el estado de tu envío ha cambiado.</p>
-    <span class="badge ${info.badge}">${info.icon} ${info.label}</span>
-    <div class="detail-box">
-      <div class="detail-row"><span><strong>Pedido</strong></span><span>#${reference}</span></div>
-      ${trackingCode ? `<div class="detail-row"><span><strong>Código de rastreo</strong></span><span>${trackingCode}</span></div>` : ''}
-      ${carrier ? `<div class="detail-row"><span><strong>Paquetería</strong></span><span>${carrier}</span></div>` : ''}
-    </div>
-    <a href="https://tiendaenlineabiosani.com/profile" class="btn">Ver Estado de mi Pedido</a>
+  const defaultHtml = `
+    <h2>¡Tu paquete ha sido enviado!</h2>
+    <p>Orden #{{order_id}} va en camino.</p>
+    <p>Guía: {{tracking_number}} - Courier: {{courier_name}}</p>
   `;
-  await sendEmail(to, `BioSäni - Actualización de envío #${reference}`, baseTemplate(content));
+  const { subject, html } = await getCompiledTemplate('order-shipped', context, defaultHtml);
+  await sendEmail(to, subject, html);
 }
 
-// ─── 6. Verificación de Correo ────────────────────────────────
-export async function sendEmailVerification(to: string, name: string, token: string) {
-  const verifyUrl = `https://tiendaenlineabiosani.com/verify-email?token=${token}`;
-  const content = `
-    <h2>Verifica tu correo electrónico 📧</h2>
-    <p>Hola <strong>${name}</strong>, haz clic en el botón para verificar tu correo.</p>
-    <a href="${verifyUrl}" class="btn">Verificar Correo</a>
-    <p style="color: #9ca3af; font-size: 13px;">Este enlace expira en 24 horas. Si no creaste una cuenta, ignora este correo.</p>
+export async function sendPasswordResetEmail(to: string, name: string, code: string) {
+  const context = { full_name: name, code, subject: 'Instrucciones para restablecer tu acceso a Biosäni' };
+  const defaultHtml = `
+    <h2 style="color: #0f172a; margin-top: 0;">Restablecer Contraseña 🔐</h2>
+    <p>Hola <strong>{{full_name}}</strong>, recibimos una solicitud para cambiar tu contraseña.</p>
+    <div style="background: #f8fafc; padding: 30px; text-align: center; border-radius: 16px; border: 2px dashed #e2e8f0; margin: 20px 0;">
+      <span style="font-size: 32px; font-weight: 900; letter-spacing: 10px; color: #0c4e8b;">{{code}}</span>
+    </div>
+    <p>Si no fuiste tú quien solicitó este cambio, puedes ignorar este correo de forma segura.</p>
   `;
-  await sendEmail(to, 'BioSäni - Verifica tu correo', baseTemplate(content));
+  const { subject, html } = await getCompiledTemplate('password-reset', context, defaultHtml);
+  await sendEmail(to, subject, html);
+}
+
+export async function sendEmailVerification(to: string, name: string, code: string) {
+  const context = { full_name: name, code, subject: '{{code}} es tu código de acceso para Biosäni' };
+  const defaultHtml = `
+    <h2>Verifica tu identidad</h2>
+    <p>Tu código de seguridad es: <strong style="font-size: 24px;">{{code}}</strong></p>
+  `;
+  const { subject, html } = await getCompiledTemplate('verification-code', context, defaultHtml);
+  await sendEmail(to, subject, html);
 }

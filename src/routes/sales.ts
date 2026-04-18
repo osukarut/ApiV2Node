@@ -438,7 +438,53 @@ salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Re
     }
   }
 
-  return res.json({ status: sale.payment_status, sale_id: sale.id });
+  // --- GET /api/v1/sales/verify-payment/:id (Para sincronización de Frontend) ---
+salesRouter.get('/verify-payment/:pid', async (req: Request, res: Response) => {
+    const paymentId = req.params.pid;
+    const saleId = req.query.sale_id ? Number(req.query.sale_id) : null;
+
+    try {
+        const paymentConfig = await prisma.payment_config.findFirst({
+            where: { provider: 'mercadopago', is_active: true }
+        });
+
+        if (!paymentConfig) return res.status(500).json({ detail: 'Sin config de pago' });
+
+        const client = new MercadoPagoConfig({ accessToken: paymentConfig.access_token });
+        const mpPayment = new MPPayment(client);
+        
+        // Si es un pago simulado de sandbox o test local
+        if (paymentId === "sandbox_simulated" && saleId) {
+            return res.json({ status: "approved", sale_id: saleId });
+        }
+
+        const data = await mpPayment.get({ id: Number(paymentId) });
+        const status = data.status;
+        const externalReference = data.external_reference || saleId;
+
+        if (status === 'approved' && externalReference) {
+            // Sincronizar DB por si el webhook no ha llegado aún
+            await prisma.sales.update({
+                where: { id: Number(externalReference) },
+                data: { 
+                    payment_status: 'approved',
+                    mp_payment_id: String(paymentId)
+                }
+            });
+        }
+
+        return res.json({ 
+            status, 
+            sale_id: externalReference,
+            payment_id: paymentId 
+        });
+    } catch (err: any) {
+        console.error('[VERIFY_PAYMENT_ERROR]', err.message);
+        return res.status(500).json({ detail: err.message });
+    }
+});
+
+return res.json({ status: sale.payment_status, sale_id: sale.id });
 });
 
 // --- PUT /api/v1/sales/online/:id/approve ---
@@ -563,13 +609,13 @@ salesRouter.post('/webhook', async (req: Request, res: Response) => {
       if (externalReference && status === 'approved') {
         const saleId = Number(externalReference);
 
-        // 1. Actualizar la venta
+        const existingSale = await prisma.sales.findUnique({ where: { id: saleId } });
         const sale = await prisma.sales.update({
           where: { id: saleId },
           data: { 
             payment_status: 'approved',
             mp_payment_id: String(paymentId),
-            notes: (sale?.notes || "") + `\n[SISTEMA] Pago validado automáticamente vía Webhook de Mercado Pago. Ref: ${paymentId}`,
+            notes: (existingSale?.notes || "") + `\n[SISTEMA] Pago validado automáticamente vía Webhook de Mercado Pago. Ref: ${paymentId}`,
             updated_at: new Date()
           },
           include: { 

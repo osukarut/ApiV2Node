@@ -53,12 +53,12 @@ app.use((req: any, res, next) => {
 
 // ─── REGISTRO DE RUTAS (CONCORDANCIA TOTAL CON EL FRONTEND) ───
 
-// 1. Rutas de Configuración Global y Roles (Prioridad Alta)
+// 1. Autenticación (Prioridad Crítica)
+app.use('/api/v1/auth', authRouter);
+
+// 2. Configuración Global y Roles
 app.use('/api/v1/roles', rolesRouter); 
 app.use('/api/v1', webmasterRouter); 
-
-// 2. Rutas de Negocio
-app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/sales', salesRouter);
 app.use('/api/v1/products', inventoryRouter); 
 app.use('/api/v1/inventory', inventoryRouter); 
