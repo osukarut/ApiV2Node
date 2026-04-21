@@ -18,7 +18,7 @@ salesRouter.get('/config', async (req: Request, res: Response) => {
     const mpConfig = await prisma.payment_config.findFirst({
       where: { provider: 'mercadopago' }
     });
-    
+
     return res.json({
       mercadopago: {
         is_active: mpConfig?.is_active || false,
@@ -58,9 +58,9 @@ salesRouter.get('/', authenticate, requireRole('admin', 'webmaster', 'empleado')
 // --- GET /api/v1/sales/my-sales/ (Compatibilidad Python/Frontend) ---
 salesRouter.get('/my-sales', authenticate, async (req: Request, res: Response) => {
   const { skip = 0, limit = 100, status, search } = req.query;
-  
+
   const where: any = {};
-  
+
   // Si no es admin/webmaster/empleado, solo ve las suyas
   const userRole = (req.user!.role || '').toLowerCase();
   if (!['admin', 'webmaster', 'empleado'].includes(userRole)) {
@@ -135,20 +135,20 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
       if (!product || product.stock < item.quantity) {
         return res.status(400).json({ detail: `Stock insuficiente para: ${product?.name || 'producto'}` });
       }
-      
+
       // Cálculo de precio base (Normal u Oferta)
       let basePrice = product.is_offer && product.offer_price ? Number(product.offer_price) : Number(product.price);
-      
+
       // Aplicar IVA si corresponde (16%)
       const finalPrice = product.has_iva ? (basePrice * 1.16) : basePrice;
-      
+
       subtotal += finalPrice * item.quantity;
-      enrichedItems.push({ 
-        ...item, 
-        product_id: productId, 
-        unit_price: finalPrice, 
-        subtotal: finalPrice * item.quantity, 
-        product 
+      enrichedItems.push({
+        ...item,
+        product_id: productId,
+        unit_price: finalPrice,
+        subtotal: finalPrice * item.quantity,
+        product
       });
     }
     const shippingCostNum = Number(shipping_cost || 0);
@@ -210,154 +210,154 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
     }
 
     if (payment_method === 'Tienda') {
-       // A) CREAR REGISTRO CONTABLE EN TIENDA
-       await prisma.sales_cash.create({
-         data: {
-           sale_id: sale.id,
-           total: total_amount,
-           payment_method: 'Tienda',
-           user_id: user.id
-         }
-       });
+      // A) CREAR REGISTRO CONTABLE EN TIENDA
+      await prisma.sales_cash.create({
+        data: {
+          sale_id: sale.id,
+          total: total_amount,
+          payment_method: 'Tienda',
+          user_id: user.id
+        }
+      });
 
-       // B) Notificaciones Gobernables
-       createNotification({
-         title: 'Venta en Tienda',
-         message: `El pedido #${sale.id} ha sido creado para pago directo en sucursal.`,
-         type: 'Venta en Tienda',
-         link: `/admin/pedidos`
-       });
+      // B) Notificaciones Gobernables
+      createNotification({
+        title: 'Venta en Tienda',
+        message: `El pedido #${sale.id} ha sido creado para pago directo en sucursal.`,
+        type: 'Venta en Tienda',
+        link: `/admin/pedidos`
+      });
 
-       createNotification({
-         title: 'Resumen de tu Pedido',
-         message: `Te esperamos en tienda para el pago del pedido #${sale.id}.`,
-         type: 'Orden Creada',
-         userId: user.id,
-         link: `/profile`
-       });
+      createNotification({
+        title: 'Resumen de tu Pedido',
+        message: `Te esperamos en tienda para el pago del pedido #${sale.id}.`,
+        type: 'Orden Creada',
+        userId: user.id,
+        link: `/profile`
+      });
 
-       return res.status(201).json({ message: "Pedido creado para pago en tienda", sale_id: sale.id, init_point: null });
+      return res.status(201).json({ message: "Pedido creado para pago en tienda", sale_id: sale.id, init_point: null });
     }
 
     // 4. Mercado Pago Preference - CARGAR DESDE DB
     const paymentConfig = await prisma.payment_config.findFirst({
-        where: { provider: 'mercadopago', is_active: true }
+      where: { provider: 'mercadopago', is_active: true }
     });
 
     if (!paymentConfig) {
-        console.error('[SALES] Error: No hay configuración activa de Mercado Pago');
-        return res.status(500).json({ detail: 'Configuración de Mercado Pago no encontrada en la base de datos' });
+      console.error('[SALES] Error: No hay configuración activa de Mercado Pago');
+      return res.status(500).json({ detail: 'Configuración de Mercado Pago no encontrada en la base de datos' });
     }
 
     try {
-        const dynamicMP = new MercadoPagoConfig({
-            accessToken: paymentConfig.access_token,
-        });
+      const dynamicMP = new MercadoPagoConfig({
+        accessToken: paymentConfig.access_token,
+      });
 
-        // Usar URL de frontend desde ENV o fallback a localhost
-        const origin = process.env.FRONTEND_URL || 'http://localhost:3000'; 
-        const isLocalhost = origin.includes('localhost') || origin.includes('127.0.0.1');
+      // Usar URL de frontend desde ENV o fallback a localhost
+      const origin = process.env.FRONTEND_URL || 'http://localhost:3000';
+      const isLocalhost = origin.includes('localhost') || origin.includes('127.0.0.1');
 
-        // Lógica de Redirección Inteligente:
-        // En Localhost Sandbox deshabilitamos auto_return para evitar error 400 de MP.
-        // En Producción lo mantenemos activo si así se desea.
-        const autoReturnParam = (paymentConfig.is_sandbox && isLocalhost) ? undefined : 'approved';
+      // Lógica de Redirección Inteligente:
+      // En Localhost Sandbox deshabilitamos auto_return para evitar error 400 de MP.
+      // En Producción lo mantenemos activo si así se desea.
+      const autoReturnParam = (paymentConfig.is_sandbox && isLocalhost) ? undefined : 'approved';
 
-        const preference = new Preference(dynamicMP);
-        
-        const preferenceBody = {
-          external_reference: String(sale.id),
-          items: enrichedItems.map(i => ({
-            id: String(i.product_id),
-            title: i.product?.name || "Producto Biosäni",
-            quantity: Number(i.quantity),
-            unit_price: Number(Number(i.unit_price).toFixed(2)),
-            currency_id: 'MXN',
-          })),
-          back_urls: {
-            success: paymentConfig.success_url || `${origin}/checkout/success`,
-            failure: paymentConfig.failure_url || `${origin}/checkout/failure`,
-            pending: paymentConfig.pending_url || `${origin}/checkout/pending`,
-          },
-          auto_return: autoReturnParam,
-          notification_url: paymentConfig.webhook_url || process.env.MP_WEBHOOK_URL,
-          binary_mode: true,
-        };
+      const preference = new Preference(dynamicMP);
 
-        // console.log(`[SALES] Enviando a MP:`, JSON.stringify(preferenceBody, null, 2));
-        
-        let prefResult;
-        try {
-          prefResult = await preference.create({ body: preferenceBody });
-        } catch (mpErr: any) {
-          console.error("[MERCADO_PAGO] Error detallado:", JSON.stringify(mpErr.cause || mpErr, null, 2));
-          return res.status(500).json({ 
-            detail: "Error al procesar el pago con Mercado Pago", 
-            inner: mpErr.message,
-            mp_detail: mpErr.cause || null
-          });
-        }
-
-        // console.log(`[SALES] Preferencia creada: ${prefResult.id}`);
-
-        // Actualizar con ID de preferencia
-        await prisma.sales.update({
-          where: { id: sale.id },
-          data: { mp_preapproval_id: prefResult.id }
-        });
-
-        // 5. Notificar al STAFF involucrado (Según configuración en /admin/notifications-control)
-        createNotification({
-          title: 'Nueva Venta Online',
-          message: `El pedido #${sale.id} ha sido creado por ${user.full_name || user.email}. Esperando pago.`,
-          type: 'Nueva Venta Online',
-          link: `/admin/pedidos`
-        }).catch(err => console.error('[NOTIF] Error:', err.message));
-
-        // 6. Notificar a Usuario
-        createNotification({
-          title: 'Orden Creada',
-          message: `Tu pedido #${sale.id} ha sido registrado. Tienes 48h para completarlo.`,
-          type: 'Orden Creada',
-          userId: user.id,
-          link: `/profile`
-        }).catch(err => console.error('[NOTIF] Error:', err.message));
-
-        const emailItems = enrichedItems.map(i => ({
-          name: i.product?.name || "Producto",
+      const preferenceBody = {
+        external_reference: String(sale.id),
+        items: enrichedItems.map(i => ({
+          id: String(i.product_id),
+          title: i.product?.name || "Producto Biosäni",
           quantity: Number(i.quantity),
-          unit_price: Number(i.unit_price)
-        }));
+          unit_price: Number(Number(i.unit_price).toFixed(2)),
+          currency_id: 'MXN',
+        })),
+        back_urls: {
+          success: paymentConfig.success_url || `${origin}/checkout/success`,
+          failure: paymentConfig.failure_url || `${origin}/checkout/failure`,
+          pending: paymentConfig.pending_url || `${origin}/checkout/pending`,
+        },
+        auto_return: autoReturnParam,
+        notification_url: paymentConfig.webhook_url || process.env.MP_WEBHOOK_URL,
+        binary_mode: true,
+      };
 
-        // console.log(`[SALES] Enviando confirmación de pedido #${sale.id} a ${user.email}`);
-        sendOrderConfirmationEmail(
-            user.email, 
-            user.full_name || user.email, 
-            String(sale.id), 
-            emailItems, 
-            Number(total_amount), 
-            prefResult.init_point
-        ).catch(err => console.error('[EMAIL] Error al enviar confirmación:', err.message));
+      // console.log(`[SALES] Enviando a MP:`, JSON.stringify(preferenceBody, null, 2));
 
-        // console.log(`[SALES] Proceso completado exitosamente para venta #${sale.id}`);
-        const finalInitPoint = paymentConfig.is_sandbox ? (prefResult.sandbox_init_point || prefResult.init_point) : prefResult.init_point;
-        
-        return res.status(201).json({ 
-          message: "Pedido creado correctamente", 
-          sale_id: sale.id, 
-          preference_id: prefResult.id,
-          init_point: finalInitPoint,
-          public_key: paymentConfig.public_key 
+      let prefResult;
+      try {
+        prefResult = await preference.create({ body: preferenceBody });
+      } catch (mpErr: any) {
+        console.error("[MERCADO_PAGO] Error detallado:", JSON.stringify(mpErr.cause || mpErr, null, 2));
+        return res.status(500).json({
+          detail: "Error al procesar el pago con Mercado Pago",
+          inner: mpErr.message,
+          mp_detail: mpErr.cause || null
         });
+      }
+
+      // console.log(`[SALES] Preferencia creada: ${prefResult.id}`);
+
+      // Actualizar con ID de preferencia
+      await prisma.sales.update({
+        where: { id: sale.id },
+        data: { mp_preapproval_id: prefResult.id }
+      });
+
+      // 5. Notificar al STAFF involucrado (Según configuración en /admin/notifications-control)
+      createNotification({
+        title: 'Nueva Venta Online',
+        message: `El pedido #${sale.id} ha sido creado por ${user.full_name || user.email}. Esperando pago.`,
+        type: 'Nueva Venta Online',
+        link: `/admin/pedidos`
+      }).catch(err => console.error('[NOTIF] Error:', err.message));
+
+      // 6. Notificar a Usuario
+      createNotification({
+        title: 'Orden Creada',
+        message: `Tu pedido #${sale.id} ha sido registrado. Tienes 48h para completarlo.`,
+        type: 'Orden Creada',
+        userId: user.id,
+        link: `/profile`
+      }).catch(err => console.error('[NOTIF] Error:', err.message));
+
+      const emailItems = enrichedItems.map(i => ({
+        name: i.product?.name || "Producto",
+        quantity: Number(i.quantity),
+        unit_price: Number(i.unit_price)
+      }));
+
+      // console.log(`[SALES] Enviando confirmación de pedido #${sale.id} a ${user.email}`);
+      sendOrderConfirmationEmail(
+        user.email,
+        user.full_name || user.email,
+        String(sale.id),
+        emailItems,
+        Number(total_amount),
+        prefResult.init_point
+      ).catch(err => console.error('[EMAIL] Error al enviar confirmación:', err.message));
+
+      // console.log(`[SALES] Proceso completado exitosamente para venta #${sale.id}`);
+      const finalInitPoint = paymentConfig.is_sandbox ? (prefResult.sandbox_init_point || prefResult.init_point) : prefResult.init_point;
+
+      return res.status(201).json({
+        message: "Pedido creado correctamente",
+        sale_id: sale.id,
+        preference_id: prefResult.id,
+        init_point: finalInitPoint,
+        public_key: paymentConfig.public_key
+      });
 
     } catch (mpErr: any) {
-        console.error('[MERCADO_PAGO] Error crítico:', mpErr.message);
-        if (mpErr.response?.data) console.error('[MERCADO_PAGO] Detalle:', JSON.stringify(mpErr.response.data));
-        return res.status(500).json({ 
-            detail: 'Error al procesar el pago con Mercado Pago', 
-            inner: mpErr.message,
-            mp_detail: mpErr.response?.data?.message || null
-        });
+      console.error('[MERCADO_PAGO] Error crítico:', mpErr.message);
+      if (mpErr.response?.data) console.error('[MERCADO_PAGO] Detalle:', JSON.stringify(mpErr.response.data));
+      return res.status(500).json({
+        detail: 'Error al procesar el pago con Mercado Pago',
+        inner: mpErr.message,
+        mp_detail: mpErr.response?.data?.message || null
+      });
     }
 
   } catch (err: any) {
@@ -373,12 +373,12 @@ salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Re
     where: { id: saleId },
     include: { users: true }
   });
-  
+
   if (!sale) return res.status(404).json({ detail: 'Venta no encontrada' });
-  
+
   // Si no es admin y no es el dueño, denegar
   if (!['admin', 'webmaster', 'empleado'].includes(req.user!.role) && sale.user_id !== req.user!.id) {
-     return res.status(403).json({ detail: 'No tienes permiso para ver esta orden' });
+    return res.status(403).json({ detail: 'No tienes permiso para ver esta orden' });
   }
 
   // --- MÁQUINA DE SINCRONIZACIÓN ---
@@ -392,7 +392,7 @@ salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Re
       if (paymentConfig) {
         const client = new MercadoPagoConfig({ accessToken: paymentConfig.access_token });
         const payment = new MPPayment(client);
-        
+
         // Buscar pagos por referencia externa (ID de nuestra venta)
         const searchResult = await payment.search({
           options: { external_reference: String(saleId) }
@@ -402,10 +402,10 @@ salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Re
 
         if (approvedPayment) {
           // console.log(`[SYNC] Pago encontrado para venta #${saleId}. Actualizando a Approved.`);
-          
+
           await prisma.sales.update({
             where: { id: saleId },
-            data: { 
+            data: {
               payment_status: 'approved',
               mp_payment_id: String(approvedPayment.id),
               notes: `[SISTEMA] Pago validado vía Sincronización Automática. Ref: ${approvedPayment.id}`,
@@ -439,52 +439,52 @@ salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Re
   }
 
   // --- GET /api/v1/sales/verify-payment/:id (Para sincronización de Frontend) ---
-salesRouter.get('/verify-payment/:pid', async (req: Request, res: Response) => {
+  salesRouter.get('/verify-payment/:pid', async (req: Request, res: Response) => {
     const paymentId = req.params.pid;
     const saleId = req.query.sale_id ? Number(req.query.sale_id) : null;
 
     try {
-        const paymentConfig = await prisma.payment_config.findFirst({
-            where: { provider: 'mercadopago', is_active: true }
+      const paymentConfig = await prisma.payment_config.findFirst({
+        where: { provider: 'mercadopago', is_active: true }
+      });
+
+      if (!paymentConfig) return res.status(500).json({ detail: 'Sin config de pago' });
+
+      const client = new MercadoPagoConfig({ accessToken: paymentConfig.access_token });
+      const mpPayment = new MPPayment(client);
+
+      // Si es un pago simulado de sandbox o test local
+      if (paymentId === "sandbox_simulated" && saleId) {
+        return res.json({ status: "approved", sale_id: saleId });
+      }
+
+      const data = await mpPayment.get({ id: Number(paymentId) });
+      const status = data.status;
+      const externalReference = data.external_reference || saleId;
+
+      if (status === 'approved' && externalReference) {
+        // Sincronizar DB por si el webhook no ha llegado aún
+        await prisma.sales.update({
+          where: { id: Number(externalReference) },
+          data: {
+            payment_status: 'approved',
+            mp_payment_id: String(paymentId)
+          }
         });
+      }
 
-        if (!paymentConfig) return res.status(500).json({ detail: 'Sin config de pago' });
-
-        const client = new MercadoPagoConfig({ accessToken: paymentConfig.access_token });
-        const mpPayment = new MPPayment(client);
-        
-        // Si es un pago simulado de sandbox o test local
-        if (paymentId === "sandbox_simulated" && saleId) {
-            return res.json({ status: "approved", sale_id: saleId });
-        }
-
-        const data = await mpPayment.get({ id: Number(paymentId) });
-        const status = data.status;
-        const externalReference = data.external_reference || saleId;
-
-        if (status === 'approved' && externalReference) {
-            // Sincronizar DB por si el webhook no ha llegado aún
-            await prisma.sales.update({
-                where: { id: Number(externalReference) },
-                data: { 
-                    payment_status: 'approved',
-                    mp_payment_id: String(paymentId)
-                }
-            });
-        }
-
-        return res.json({ 
-            status, 
-            sale_id: externalReference,
-            payment_id: paymentId 
-        });
+      return res.json({
+        status,
+        sale_id: externalReference,
+        payment_id: paymentId
+      });
     } catch (err: any) {
-        console.error('[VERIFY_PAYMENT_ERROR]', err.message);
-        return res.status(500).json({ detail: err.message });
+      console.error('[VERIFY_PAYMENT_ERROR]', err.message);
+      return res.status(500).json({ detail: err.message });
     }
-});
+  });
 
-return res.json({ status: sale.payment_status, sale_id: sale.id });
+  return res.json({ status: sale.payment_status, sale_id: sale.id });
 });
 
 // --- PUT /api/v1/sales/online/:id/approve ---
@@ -612,13 +612,13 @@ salesRouter.post('/webhook', async (req: Request, res: Response) => {
         const existingSale = await prisma.sales.findUnique({ where: { id: saleId } });
         const sale = await prisma.sales.update({
           where: { id: saleId },
-          data: { 
+          data: {
             payment_status: 'approved',
             mp_payment_id: String(paymentId),
             notes: (existingSale?.notes || "") + `\n[SISTEMA] Pago validado automáticamente vía Webhook de Mercado Pago. Ref: ${paymentId}`,
             updated_at: new Date()
           },
-          include: { 
+          include: {
             users: true,
             sale_details: { include: { products: true } }
           }
@@ -666,7 +666,7 @@ salesRouter.post('/webhook', async (req: Request, res: Response) => {
         // 4. Enviar Correo de Confirmación
         try {
           await sendPaymentConfirmedEmail(
-            sale.users.email, 
+            sale.users.email,
             sale.users.full_name || 'Cliente',
             String(saleId),
             Number(sale.total_amount)
@@ -679,7 +679,7 @@ salesRouter.post('/webhook', async (req: Request, res: Response) => {
       } else if (externalReference && (status === 'cancelled' || status === 'rejected' || status === 'refunded')) {
         const saleId = Number(externalReference);
         // console.log(`[Webhook] Pago para venta #${saleId} fallido o cancelado (${status}). Restaurando stock.`);
-        
+
         // 1. Marcar como cancelada
         const sale = await prisma.sales.update({
           where: { id: saleId },

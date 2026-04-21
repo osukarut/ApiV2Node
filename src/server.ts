@@ -95,10 +95,10 @@ cron.schedule('0 * * * *', async () => {
   await cancelPendingOrders();
 });
 
-const PORT = process.env.PORT || 3001;
+const port = parseInt(process.env.PORT || '3001', 10);
 
-server.listen(Number(PORT), '0.0.0.0', () => {
-  // console.log(`🚀 Biosani API v2.1 corriendo en puerto ${PORT}`);
+server.listen(port, '0.0.0.0', () => {
+   console.log(`🚀 Servidor activo en puerto ${port}`);
 });
 
 export default app;

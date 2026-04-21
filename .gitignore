@@ -26,8 +26,6 @@ yarn-error.log*
 
 # Biosani Testing/Docs/Old
 toimprove/
-scratch/
-templates_debug.json
 repair_v1_*.py
 audit_*.py
 audit_schema.py
