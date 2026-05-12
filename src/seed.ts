@@ -172,6 +172,7 @@ async function main() {
   // ─────────────────────────────────────────────────────────────
   await prisma.email_credentials.create({
     data: {
+      provider_name: 'zeptomail',
       smtp_server: 'smtp.zeptomail.com',
       smtp_port: 587,
       smtp_username: 'emailapikey',
