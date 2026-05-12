@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
-import { authenticate, requireRole } from '../middleware/auth';
+import { authenticate, requireRole, requirePermission } from '../middleware/auth';
 import { upload } from '../middleware/upload';
 import { createNotification } from '../services/notificationService';
 
@@ -64,7 +64,7 @@ inventoryRouter.get('/max-price', async (req: Request, res: Response) => {
 });
 
 // ─── GET /api/v1/inventory/summary (Muestra resumen para el Admin) ─
-inventoryRouter.get('/summary', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+inventoryRouter.get('/summary', authenticate, requirePermission('products:view'), async (req: Request, res: Response) => {
   const [active, inactive, total] = await Promise.all([
     prisma.products.count({ where: { is_active: true } }),
     prisma.products.count({ where: { is_active: false } }),
@@ -84,7 +84,7 @@ inventoryRouter.get('/:id', async (req: Request, res: Response) => {
 });
 
 // ─── POST /api/v1/inventory/ (Admin) ─────────────────────────
-inventoryRouter.post('/', authenticate, requireRole('admin', 'webmaster'), upload.array('images', 10), async (req: Request, res: Response) => {
+inventoryRouter.post('/', authenticate, requirePermission('products:create'), upload.array('images', 10), async (req: Request, res: Response) => {
   try {
     const { name, description, price, stock, sku, category_id, is_offer, offer_price } = req.body;
     const files = req.files as Express.Multer.File[];
@@ -125,7 +125,7 @@ inventoryRouter.post('/', authenticate, requireRole('admin', 'webmaster'), uploa
 });
 
 // ─── PUT /api/v1/inventory/:id (Admin) ───────────────────────
-inventoryRouter.put('/:id', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+inventoryRouter.put('/:id', authenticate, requirePermission('products:edit'), async (req: Request, res: Response) => {
   try {
     const { id, product_images, categories, created_at, updated_at, image_url, ...safeData } = req.body;
     
@@ -154,7 +154,7 @@ inventoryRouter.put('/:id', authenticate, requireRole('admin', 'webmaster', 'emp
 });
 
 // ─── DELETE /api/v1/inventory/:id (Admin) ────────────────────
-inventoryRouter.delete('/:id', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+inventoryRouter.delete('/:id', authenticate, requirePermission('products:edit'), async (req: Request, res: Response) => {
   await prisma.products.update({
     where: { id: Number(req.params.id) },
     data: { is_active: false },

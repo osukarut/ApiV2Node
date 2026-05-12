@@ -1,6 +1,25 @@
 import nodemailer from 'nodemailer';
 import prisma from '../lib/prisma';
 
+// ─── HELPER: URL base del frontend (resuelve env o DB) ──────────
+const getSiteUrl = () => process.env.FRONTEND_URL || 'https://tiendaenlineabiosani.com';
+
+// ─── HELPER: Nombre del sitio (leído de site_config con fallback) ─
+let _cachedSiteName: string | null = null;
+async function getSiteName(): Promise<string> {
+  if (_cachedSiteName) return _cachedSiteName;
+  try {
+    const cfg = await prisma.site_config.findFirst({ select: { site_name: true } });
+    _cachedSiteName = cfg?.site_name || process.env.SITE_NAME || 'BioSäni';
+    // Cache por 10 min para no golpear la DB en cada correo
+    setTimeout(() => { _cachedSiteName = null; }, 10 * 60 * 1000);
+    return _cachedSiteName;
+  } catch {
+    return process.env.SITE_NAME || 'BioSäni';
+  }
+}
+
+
 /**
  * Helper para renderizar variables en el template (Ej: {{full_name}} -> Juan Perez)
  */
@@ -32,10 +51,11 @@ async function getCompiledTemplate(slug: string, context: Record<string, any>, d
     console.warn(`[SMTP] No se pudo cargar template ${slug} de DB, usando fallback.`);
   }
 
-  // Fallback con branding Biosäni
+  // Fallback con branding dinámico desde DB
+  const siteName = await getSiteName();
   return {
-    subject: context.subject || 'Notificación BioSäni',
-    html: baseTemplate(renderContent(defaultContent, context))
+    subject: context.subject || `Notificación ${siteName}`,
+    html: baseTemplate(renderContent(defaultContent, context), siteName)
   };
 }
 
@@ -73,7 +93,7 @@ async function getTransporter() {
   };
 }
 
-async function sendEmail(to: string, subject: string, html: string) {
+export async function sendEmail(to: string, subject: string, html: string) {
   try {
     const { transporter, fromEmail } = await getTransporter();
     await transporter.sendMail({ from: fromEmail, to, subject, html });
@@ -90,7 +110,7 @@ async function sendEmail(to: string, subject: string, html: string) {
   }
 }
 
-function baseTemplate(content: string): string {
+function baseTemplate(content: string, siteName: string = 'BioSäni'): string {
   return `
   <!DOCTYPE html>
   <html lang="es">
@@ -107,9 +127,9 @@ function baseTemplate(content: string): string {
   </head>
   <body>
     <div class="main">
-      <div class="head"><h1>BIOSÄNI</h1></div>
+      <div class="head"><h1>${siteName.toUpperCase()}</h1></div>
       <div class="body">${content}</div>
-      <div class="footer"><p>© ${new Date().getFullYear()} BioSäni Equipamiento Médico</p></div>
+      <div class="footer"><p>© ${new Date().getFullYear()} ${siteName} Equipamiento Médico</p></div>
     </div>
   </body>
   </html>
@@ -119,18 +139,19 @@ function baseTemplate(content: string): string {
 // ─── EXPORTS SINCRONIZADOS CON DB ───────────────────────────
 
 export async function sendWelcomeEmail(to: string, name: string) {
-  const context = { full_name: name, site_url: 'https://tiendaenlineabiosani.com', subject: '¡Bienvenido a la comunidad Biosäni!' };
+  const context = { full_name: name, site_url: getSiteUrl(), subject: '¡Bienvenido a la comunidad Biosäni!' };
   const defaultHtml = `
     <h2>¡Hola, {{full_name}}!</h2>
     <p>Es un placer recibirte en la familia Biosäni. Estamos comprometidos con brindarte la mejor calidad.</p>
     <a href="{{site_url}}/login\" class=\"btn\">Acceder a mi Cuenta</a>
   `;
   const { subject, html } = await getCompiledTemplate('welcome-email', context, defaultHtml);
-  await sendEmail(to, subject, html);
+  // Fire and forget (no await)
+  sendEmail(to, subject, html).catch(console.error);
 }
 
 export async function sendOrderConfirmationEmail(to: string, name: string, reference: string, items: any[], total: number, mpInitPoint?: string) {
-  const context = { full_name: name, order_id: reference, total_amount: `$${total.toFixed(2)}`, site_url: 'https://tiendaenlineabiosani.com', subject: `¡Pedido Confirmado! #${reference} - Biosäni` };
+  const context = { full_name: name, order_id: reference, total_amount: `$${total.toFixed(2)}`, site_url: getSiteUrl(), subject: `¡Pedido Confirmado! #${reference} - Biosäni` };
   const defaultHtml = `
     <h2>¡Gracias por tu compra!</h2>
     <p>Hola {{full_name}}, tu orden #{{order_id}} ha sido procesada con éxito.</p>
@@ -138,11 +159,11 @@ export async function sendOrderConfirmationEmail(to: string, name: string, refer
     ${mpInitPoint ? `<a href="${mpInitPoint}" class="btn">Pagar Ahora</a>` : ''}
   `;
   const { subject, html } = await getCompiledTemplate('order-confirmation', context, defaultHtml);
-  await sendEmail(to, subject, html);
+  sendEmail(to, subject, html).catch(console.error);
 }
 
 export async function sendPaymentConfirmedEmail(to: string, name: string, reference: string, total: number) {
-  const context = { full_name: name, order_id: reference, total_amount: `$${total.toFixed(2)}`, site_url: 'https://tiendaenlineabiosani.com', subject: `Pago Acreditado #${reference}` };
+  const context = { full_name: name, order_id: reference, total_amount: `$${total.toFixed(2)}`, site_url: getSiteUrl(), subject: `Pago Acreditado #${reference}` };
   const defaultHtml = `
     <h2>¡Pago Confirmado! ✅</h2>
     <p>Buenas noticias {{full_name}}, tu pago por la orden #{{order_id}} ha sido aprobado.</p>
@@ -150,17 +171,17 @@ export async function sendPaymentConfirmedEmail(to: string, name: string, refere
   // Usamos order-confirmation como slug si no tienes uno específico para pago, 
   // pero buscaremos payment-confirmed por si lo creas después.
   const { subject, html } = await getCompiledTemplate('payment-confirmed', context, defaultHtml);
-  await sendEmail(to, subject, html);
+  sendEmail(to, subject, html).catch(console.error);
 }
 
 export async function sendOrderCancelledEmail(to: string, name: string, reference: string, reason: string = 'falta de pago') {
-  const context = { full_name: name, order_id: reference, reason, site_url: 'https://tiendaenlineabiosani.com', subject: `Pedido Cancelado #${reference}` };
+  const context = { full_name: name, order_id: reference, reason, site_url: getSiteUrl(), subject: `Pedido Cancelado #${reference}` };
   const defaultHtml = `
     <h2>Orden Cancelada</h2>
     <p>Hola {{full_name}}, tu orden #{{order_id}} ha sido cancelada por: {{reason}}.</p>
   `;
   const { subject, html } = await getCompiledTemplate('order-cancelled-auto', context, defaultHtml);
-  await sendEmail(to, subject, html);
+  sendEmail(to, subject, html).catch(console.error);
 }
 
 export async function sendShipmentUpdateEmail(to: string, name: string, reference: string, status: string, trackingCode?: string, carrier?: string) {
@@ -169,8 +190,8 @@ export async function sendShipmentUpdateEmail(to: string, name: string, referenc
     order_id: reference, 
     tracking_number: trackingCode, 
     courier_name: carrier,
-    tracking_link: 'https://tiendaenlineabiosani.com/profile',
-    site_url: 'https://tiendaenlineabiosani.com',
+    tracking_link: `${getSiteUrl()}/profile`,
+    site_url: getSiteUrl(),
     subject: `¡Tu pedido Biosäni va en camino! 🚚 #${reference}` 
   };
   const defaultHtml = `
@@ -179,7 +200,7 @@ export async function sendShipmentUpdateEmail(to: string, name: string, referenc
     <p>Guía: {{tracking_number}} - Courier: {{courier_name}}</p>
   `;
   const { subject, html } = await getCompiledTemplate('order-shipped', context, defaultHtml);
-  await sendEmail(to, subject, html);
+  sendEmail(to, subject, html).catch(console.error);
 }
 
 export async function sendPasswordResetEmail(to: string, name: string, code: string) {
@@ -193,7 +214,7 @@ export async function sendPasswordResetEmail(to: string, name: string, code: str
     <p>Si no fuiste tú quien solicitó este cambio, puedes ignorar este correo de forma segura.</p>
   `;
   const { subject, html } = await getCompiledTemplate('password-reset', context, defaultHtml);
-  await sendEmail(to, subject, html);
+  sendEmail(to, subject, html).catch(console.error);
 }
 
 export async function sendEmailVerification(to: string, name: string, code: string) {
@@ -203,5 +224,5 @@ export async function sendEmailVerification(to: string, name: string, code: stri
     <p>Tu código de seguridad es: <strong style="font-size: 24px;">{{code}}</strong></p>
   `;
   const { subject, html } = await getCompiledTemplate('verification-code', context, defaultHtml);
-  await sendEmail(to, subject, html);
+  sendEmail(to, subject, html).catch(console.error);
 }

@@ -1,16 +1,22 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
-import { authenticate, requireRole } from '../middleware/auth';
+import { authenticate, requireRole, requirePermission } from '../middleware/auth';
+import NodeCache from 'node-cache';
 
 export const categoriesRouter = Router();
+const cache = new NodeCache({ stdTTL: 3600 }); // Cache por 1 hora
 
-// ─── GET /api/v1/categories/ ──────────────────────────────────
 categoriesRouter.get('/', async (req: Request, res: Response) => {
+  const cached = cache.get('all_categories');
+  if (cached) return res.json(cached);
+
   const categories = await prisma.categories.findMany({
     where: { is_active: true },
     include: { subcategories: true },
     orderBy: { name: 'asc' },
   });
+  
+  cache.set('all_categories', categories);
   return res.json(categories);
 });
 
@@ -35,7 +41,7 @@ categoriesRouter.get('/:id', async (req: Request, res: Response) => {
 });
 
 // ─── POST /api/v1/categories/ (Admin) ───────────────────────
-categoriesRouter.post('/', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+categoriesRouter.post('/', authenticate, requirePermission('categories:manage'), async (req: Request, res: Response) => {
   try {
     const { name, slug, description, parent_category_id, parent_id, image_url } = req.body;
     const existing = await prisma.categories.findFirst({
@@ -52,6 +58,7 @@ categoriesRouter.post('/', authenticate, requireRole('admin', 'webmaster'), asyn
         image_url 
       },
     });
+    cache.del('all_categories');
     return res.status(201).json(category);
   } catch (err: any) {
     return res.status(400).json({ detail: err.message });
@@ -59,7 +66,7 @@ categoriesRouter.post('/', authenticate, requireRole('admin', 'webmaster'), asyn
 });
 
 // ─── PUT /api/v1/categories/:id (Admin) ─────────────────────
-categoriesRouter.put('/:id', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+categoriesRouter.put('/:id', authenticate, requirePermission('categories:manage'), async (req: Request, res: Response) => {
   try {
     const { subcategories, products, category_id, id, parent, ...safeData } = req.body;
     
@@ -73,6 +80,7 @@ categoriesRouter.put('/:id', authenticate, requireRole('admin', 'webmaster'), as
       where: { category_id: Number(req.params.id) },
       data: safeData,
     });
+    cache.del('all_categories');
     return res.json(category);
   } catch (err: any) {
     return res.status(400).json({ detail: err.message });
@@ -80,7 +88,7 @@ categoriesRouter.put('/:id', authenticate, requireRole('admin', 'webmaster'), as
 });
 
 // ─── DELETE /api/v1/categories/:id (Admin) ──────────────────
-categoriesRouter.delete('/:id', authenticate, requireRole('admin'), async (req: Request, res: Response) => {
+categoriesRouter.delete('/:id', authenticate, requirePermission('categories:manage'), async (req: Request, res: Response) => {
   const category = await prisma.categories.findUnique({
     where: { category_id: Number(req.params.id) },
   });
@@ -92,5 +100,6 @@ categoriesRouter.delete('/:id', authenticate, requireRole('admin'), async (req: 
     where: { category_id: Number(req.params.id) },
     data: { is_active: false },
   });
+  cache.del('all_categories');
   return res.json({ message: 'Categoría eliminada correctamente' });
 });

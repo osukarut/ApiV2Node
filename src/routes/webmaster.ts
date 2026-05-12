@@ -3,30 +3,39 @@ import nodemailer from 'nodemailer';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole, requirePermission } from '../middleware/auth';
 import { createNotification } from '../services/notificationService';
+import NodeCache from 'node-cache';
 
 export const webmasterRouter = Router();
+const cache = new NodeCache({ stdTTL: 3600 }); // Cache por 1 hora
 
 // ===========================================================
 // HOME FEATURES
 // ===========================================================
 
 webmasterRouter.get('/home-features', async (req: Request, res: Response) => {
+  const cached = cache.get('home_features');
+  if (cached) return res.json(cached);
+
   const features = await prisma.home_features.findMany({ orderBy: { sort_order: 'asc' } });
+  cache.set('home_features', features);
   return res.json(features);
 });
 
 webmasterRouter.post('/home-features', authenticate, requirePermission('config:home'), async (req: Request, res: Response) => {
   const feature = await prisma.home_features.create({ data: req.body });
+  cache.del('home_features');
   return res.status(201).json(feature);
 });
 
 webmasterRouter.put('/home-features/:id', authenticate, requirePermission('config:home'), async (req: Request, res: Response) => {
   const feature = await prisma.home_features.update({ where: { id: Number(req.params.id) }, data: req.body });
+  cache.del('home_features');
   return res.json(feature);
 });
 
 webmasterRouter.delete('/home-features/:id', authenticate, requirePermission('config:home'), async (req: Request, res: Response) => {
   await prisma.home_features.delete({ where: { id: Number(req.params.id) } });
+  cache.del('home_features');
   return res.status(204).send();
 });
 
@@ -45,7 +54,7 @@ webmasterRouter.get('/widgets/:type', async (req: Request, res: Response) => {
   return res.json(widget);
 });
 
-webmasterRouter.post('/widgets', authenticate, requireRole('webmaster'), async (req: Request, res: Response) => {
+webmasterRouter.post('/widgets', authenticate, requirePermission('config:widgets'), async (req: Request, res: Response) => {
   try {
     const existing = await prisma.widgets.findUnique({ where: { type: req.body.type } });
     if (existing) return res.status(400).json({ detail: 'Ya existe un widget con este tipo' });
@@ -56,12 +65,12 @@ webmasterRouter.post('/widgets', authenticate, requireRole('webmaster'), async (
   }
 });
 
-webmasterRouter.put('/widgets/:id', authenticate, requireRole('webmaster'), async (req: Request, res: Response) => {
+webmasterRouter.put('/widgets/:id', authenticate, requirePermission('config:widgets'), async (req: Request, res: Response) => {
   const widget = await prisma.widgets.update({ where: { id: Number(req.params.id) }, data: req.body });
   return res.json(widget);
 });
 
-webmasterRouter.delete('/widgets/:id', authenticate, requireRole('webmaster'), async (req: Request, res: Response) => {
+webmasterRouter.delete('/widgets/:id', authenticate, requirePermission('config:widgets'), async (req: Request, res: Response) => {
   await prisma.widgets.delete({ where: { id: Number(req.params.id) } });
   return res.json({ message: 'Widget eliminado' });
 });
@@ -90,12 +99,12 @@ webmasterRouter.get('/themes/active', async (req: Request, res: Response) => {
   return res.json(theme);
 });
 
-webmasterRouter.post('/themes', authenticate, requireRole('webmaster'), async (req: Request, res: Response) => {
+webmasterRouter.post('/themes', authenticate, requirePermission('config:theme'), async (req: Request, res: Response) => {
   const theme = await prisma.themes.create({ data: req.body });
   return res.status(201).json(theme);
 });
 
-webmasterRouter.put('/themes/:id', authenticate, requireRole('webmaster'), async (req: Request, res: Response) => {
+webmasterRouter.put('/themes/:id', authenticate, requirePermission('config:theme'), async (req: Request, res: Response) => {
   if (req.body.is_active) {
     await prisma.themes.updateMany({ where: { id: { not: Number(req.params.id) } }, data: { is_active: false } });
   }
@@ -103,7 +112,7 @@ webmasterRouter.put('/themes/:id', authenticate, requireRole('webmaster'), async
   return res.json(theme);
 });
 
-webmasterRouter.delete('/themes/:id', authenticate, requireRole('webmaster'), async (req: Request, res: Response) => {
+webmasterRouter.delete('/themes/:id', authenticate, requirePermission('config:theme'), async (req: Request, res: Response) => {
   await prisma.themes.delete({ where: { id: Number(req.params.id) } });
   return res.json({ message: 'Theme eliminado' });
 });
@@ -147,6 +156,9 @@ webmasterRouter.delete('/social-links/:id', authenticate, requireRole('webmaster
 // ===========================================================
 
 webmasterRouter.get('/site-config', async (req: Request, res: Response) => {
+  const cached = cache.get('site_config');
+  if (cached) return res.json(cached);
+
   let config = await prisma.site_config.findFirst();
   if (!config) {
     config = await prisma.site_config.create({
@@ -158,16 +170,19 @@ webmasterRouter.get('/site-config', async (req: Request, res: Response) => {
       },
     });
   }
+  cache.set('site_config', config);
   return res.json(config);
 });
 
-webmasterRouter.put('/site-config', authenticate, requireRole('webmaster'), async (req: Request, res: Response) => {
+webmasterRouter.put('/site-config', authenticate, requirePermission('config:site'), async (req: Request, res: Response) => {
   let config = await prisma.site_config.findFirst();
   if (!config) {
     config = await prisma.site_config.create({ data: req.body });
   } else {
     config = await prisma.site_config.update({ where: { id: config.id }, data: req.body });
   }
+
+  cache.del('site_config');
 
   createNotification({
     title: 'Ajuste de Diseño (SEO/Sitio)',

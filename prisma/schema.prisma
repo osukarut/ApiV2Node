@@ -154,15 +154,14 @@ model payment_config {
   access_token String?   @db.VarChar(500)
   public_key   String?   @db.VarChar(500)
   webhook_url  String?   @db.VarChar(500)
-  success_url  String?   @db.VarChar(500)
-  failure_url  String?   @db.VarChar(500)
-  pending_url  String?   @db.VarChar(500)
   is_sandbox   Boolean   @default(true)
   is_active    Boolean   @default(true)
   created_at   DateTime? @default(now()) @db.DateTime(0)
   updated_at   DateTime? @default(now()) @db.DateTime(0)
+  failure_url  String?   @db.VarChar(500)
+  pending_url  String?   @db.VarChar(500)
+  success_url  String?   @db.VarChar(500)
 }
-
 
 model payments {
   payment_id       Int       @id @default(autoincrement())
@@ -225,12 +224,13 @@ model products {
   height_cm            Decimal?         @db.Decimal(10, 2)
   depth_cm             Decimal?         @db.Decimal(10, 2)
   unit_of_measure      String?          @db.VarChar(50)
-  category_name_legacy String?          @db.VarChar(100)
   sizes                String?          @db.VarChar(255)
   has_iva              Boolean?         @default(false)
+  cart_items           cart_items[]
   entries              entries[]
-  categories           categories?      @relation(fields: [category_id], references: [category_id], onUpdate: Restrict, map: "products_ibfk_1")
   product_images       product_images[]
+  categories           categories?      @relation(fields: [category_id], references: [category_id], onUpdate: Restrict, map: "products_ibfk_1")
+  reviews              reviews[]
   sale_details         sale_details[]
   wishlist_items       wishlist_items[]
 
@@ -239,22 +239,25 @@ model products {
 
 model role_permissions {
   id            Int         @id @default(autoincrement())
-  role          String      @db.VarChar(50)
   permission_id Int
+  role_id       Int
   permission    permissions @relation(fields: [permission_id], references: [id], onDelete: Cascade)
+  role_rel      roles       @relation(fields: [role_id], references: [id], onDelete: Cascade)
 
-  @@unique([role, permission_id])
+  @@unique([role_id, permission_id])
   @@index([permission_id], map: "permission_id")
 }
 
 model roles {
-  id           Int      @id @default(autoincrement())
-  name         String   @unique @db.VarChar(50)
-  display_name String   @db.VarChar(100)
-  description  String?  @db.Text
-  is_active    Boolean  @default(true)
-  created_at   DateTime @default(now())
-  updated_at   DateTime? @db.DateTime(0)
+  id               Int                @id @default(autoincrement())
+  name             String             @unique @db.VarChar(50)
+  display_name     String             @db.VarChar(100)
+  description      String?            @db.Text
+  is_active        Boolean            @default(true)
+  created_at       DateTime           @default(now())
+  updated_at       DateTime?          @db.DateTime(0)
+  role_permissions role_permissions[]
+  users            users[]
 }
 
 model sale_details {
@@ -273,34 +276,40 @@ model sale_details {
 }
 
 model sales {
-  id                Int            @id @default(autoincrement())
-  shipping_cost     Decimal?       @db.Decimal(10, 2)
-  notes             String?        @db.Text
-  created_at        DateTime?      @default(now())
-  user_id           Int
-  billing_name      String?        @db.VarChar(255)
-  billing_rfc       String?        @db.VarChar(20)
-  delivery_type     String?        @db.VarChar(50)
-  mp_payment_id     String?        @db.VarChar(255)
-  mp_preference_id  String?        @db.VarChar(255)
-  reference         String?        @unique @db.VarChar(100)
-  subtotal          Decimal?       @db.Decimal(10, 2)
-  updated_at        DateTime?
-  sale_type         String         @default("online") @db.VarChar(20)
-  mp_preapproval_id String?        @db.VarChar(100)
-  shipping_address  String?        @db.Text
-  shipping_status   String?        @default("pending") @db.VarChar(50)
-  tracking_company  String?        @db.VarChar(100)
-  tracking_number   String?        @db.VarChar(100)
-  payment_status    String?        @default("pending") @map("status") @db.VarChar(20)
-  total_amount      Decimal        @default(0.00) @map("total") @db.Decimal(10, 2)
-  payments          payments?
-  sale_details      sale_details[]
-  users             users          @relation(fields: [user_id], references: [id])
-  sales_cash        sales_cash?
-  shipments         shipments?
+  id                    Int            @id @default(autoincrement())
+  shipping_cost         Decimal?       @db.Decimal(10, 2)
+  notes                 String?        @db.Text
+  created_at            DateTime?      @default(now())
+  user_id               Int
+  billing_name          String?        @db.VarChar(255)
+  billing_rfc           String?        @db.VarChar(20)
+  delivery_type         String?        @db.VarChar(50)
+  mp_payment_id         String?        @db.VarChar(255)
+  mp_preference_id      String?        @db.VarChar(255)
+  reference             String?        @unique @db.VarChar(100)
+  subtotal              Decimal?       @db.Decimal(10, 2)
+  updated_at            DateTime?
+  sale_type             String         @default("online") @db.VarChar(20)
+  mp_preapproval_id     String?        @db.VarChar(100)
+  shipping_address      String?        @db.Text
+  shipping_status       String?        @default("pending") @db.VarChar(50)
+  tracking_company      String?        @db.VarChar(100)
+  tracking_number       String?        @db.VarChar(100)
+  payment_status        String?        @default("pending") @map("status") @db.VarChar(20)
+  total_amount          Decimal        @default(0.00) @map("total") @db.Decimal(10, 2)
+  shipping_city         String?        @db.VarChar(100)
+  shipping_neighborhood String?        @db.VarChar(100)
+  shipping_state        String?        @db.VarChar(100)
+  shipping_zip          String?        @db.VarChar(20)
+  payments              payments?
+  reviews               reviews[]
+  sale_details          sale_details[]
+  users                 users          @relation(fields: [user_id], references: [id])
+  sales_cash            sales_cash?
+  shipments             shipments?
 
   @@index([user_id], map: "user_id")
+  @@index([payment_status], map: "ix_sales_payment_status")
 }
 
 model sales_cash {
@@ -372,6 +381,23 @@ model site_config {
   show_specialties        Boolean   @default(true)
   updated_at              DateTime?
   address_physical        String?   @db.Text
+  tax_rate                Decimal   @default(16.00) @db.Decimal(5, 2)
+  currency_code           String    @default("MXN") @db.VarChar(10)
+  currency_symbol         String    @default("$") @db.VarChar(10)
+  allow_backorders        Boolean   @default(false)
+  min_order_amount        Decimal   @default(0.00) @db.Decimal(10, 2)
+  enable_pickup           Boolean   @default(false)
+  require_rfc             Boolean   @default(true)
+  require_cookie_consent  Boolean   @default(false)
+  privacy_policy_url      String?   @db.VarChar(500)
+  terms_conditions_url    String?   @db.VarChar(500)
+  stock_reservation_hours Int       @default(48)
+  google_analytics_id     String?   @db.VarChar(50)
+  meta_pixel_id           String?   @db.VarChar(50)
+  whatsapp_number         String?   @db.VarChar(50)
+  enable_coupons          Boolean   @default(true)
+  enable_reviews          Boolean   @default(true)
+  enable_crm              Boolean   @default(false)
 }
 
 model social_links {
@@ -436,11 +462,17 @@ model users {
   is_verified                  Boolean          @default(false)
   verification_code            String?          @db.VarChar(10)
   verification_code_expires_at DateTime?
+  role_id                      Int?
   addresses                    addresses[]
+  carts                        carts[]
   entries                      entries[]
+  reviews                      reviews[]
   sales                        sales[]
   sales_cash                   sales_cash[]
+  role_rel                     roles?           @relation(fields: [role_id], references: [id])
   wishlist_items               wishlist_items[]
+
+  @@index([role_id], map: "users_role_id_fkey")
 }
 
 model widgets {
@@ -452,7 +484,6 @@ model widgets {
   description String? @db.VarChar(255)
   settings    String? @db.Text
 }
-
 
 model wishlist_items {
   id         Int       @id @default(autoincrement())
@@ -466,4 +497,105 @@ model wishlist_items {
   @@index([id], map: "ix_wishlist_items_id")
   @@index([user_id], map: "ix_wishlist_items_user_id")
   @@index([product_id], map: "product_id")
+}
+
+model carts {
+  id         Int          @id @default(autoincrement())
+  user_id    Int?
+  session_id String?      @unique @db.VarChar(255)
+  created_at DateTime     @default(now())
+  updated_at DateTime     @default(now()) @db.DateTime(0)
+  cart_items cart_items[]
+  users      users?       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id], map: "ix_carts_user_id")
+  @@index([updated_at], map: "ix_carts_updated_at")
+}
+
+model cart_items {
+  id         Int      @id @default(autoincrement())
+  cart_id    Int
+  product_id Int
+  quantity   Int
+  price      Decimal  @db.Decimal(10, 2)
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @db.DateTime(0)
+  carts      carts    @relation(fields: [cart_id], references: [id], onDelete: Cascade)
+  products   products @relation(fields: [product_id], references: [id], onDelete: Cascade)
+
+  @@index([cart_id], map: "ix_cart_items_cart_id")
+  @@index([product_id], map: "ix_cart_items_product_id")
+}
+
+model coupons {
+  id               Int       @id @default(autoincrement())
+  code             String    @unique @db.VarChar(50)
+  type             String    @default("percentage") @db.VarChar(20)
+  value            Decimal   @db.Decimal(10, 2)
+  min_order_amount Decimal?  @db.Decimal(10, 2)
+  max_discount     Decimal?  @db.Decimal(10, 2)
+  usage_limit      Int?
+  used_count       Int       @default(0)
+  starts_at        DateTime? @db.DateTime(0)
+  expires_at       DateTime? @db.DateTime(0)
+  is_active        Boolean   @default(true)
+  created_at       DateTime  @default(now())
+}
+
+model whatsapp_templates {
+  id             Int      @id @default(autoincrement())
+  slug           String   @unique @db.VarChar(100)
+  name           String   @db.VarChar(100)
+  template_id    String?  @db.VarChar(255)
+  language       String   @default("es_MX") @db.VarChar(20)
+  body_text      String   @db.Text
+  variables_json String?  @db.Text
+  is_active      Boolean  @default(true)
+  created_at     DateTime @default(now())
+}
+
+model crm_logs {
+  id            Int      @id @default(autoincrement())
+  user_id       Int?
+  sale_id       Int?
+  contact_info  String   @db.VarChar(255)
+  channel       String   @db.VarChar(20)
+  campaign_type String   @db.VarChar(50)
+  status        String   @default("sent") @db.VarChar(20)
+  created_at    DateTime @default(now())
+
+  @@index([user_id], map: "ix_crm_logs_user_id")
+  @@index([sale_id], map: "ix_crm_logs_sale_id")
+  @@index([campaign_type], map: "ix_crm_logs_campaign")
+}
+
+model reviews {
+  id         Int             @id @default(autoincrement())
+  product_id Int
+  user_id    Int
+  sale_id    Int
+  rating     Int
+  comment    String?         @db.Text
+  status     String          @default("approved") @db.VarChar(20)
+  created_at DateTime        @default(now())
+  updated_at DateTime?       @db.DateTime(0)
+  images     review_images[]
+  product    products        @relation(fields: [product_id], references: [id], map: "reviews_product_id_fkey")
+  sale       sales           @relation(fields: [sale_id], references: [id], map: "reviews_sale_id_fkey")
+  user       users           @relation(fields: [user_id], references: [id], map: "reviews_user_id_fkey")
+
+  @@index([product_id], map: "ix_reviews_product_id")
+  @@index([user_id], map: "ix_reviews_user_id")
+  @@index([sale_id], map: "ix_reviews_sale_id")
+}
+
+model review_images {
+  id          Int      @id @default(autoincrement())
+  review_id   Int
+  image_url   String   @db.VarChar(500)
+  is_approved Boolean  @default(false)
+  created_at  DateTime @default(now())
+  reviews     reviews  @relation(fields: [review_id], references: [id], onDelete: Cascade, map: "fk_review_images_review")
+
+  @@index([review_id], map: "ix_review_images_review_id")
 }

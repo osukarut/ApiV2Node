@@ -1,17 +1,17 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
-import { authenticate, requireRole } from '../middleware/auth';
+import { authenticate, requireRole, requirePermission } from '../middleware/auth';
 import { createNotification } from '../services/notificationService';
 
 export const shippingRouter = Router();
 
 // ─── POST /api/v1/shipping/quote (COTIZACIÓN AUTOMÁTICA) ──────
 // "?"?"? GET /api/v1/shipping/repartidors (Para asignacin en envos) "?"?"?
-shippingRouter.get('/repartidors', authenticate, requireRole('admin', 'webmaster', 'empleado', 'repartidor'), async (req: Request, res: Response) => {
+shippingRouter.get('/repartidors', authenticate, requirePermission('shipping:view'), async (req: Request, res: Response) => {
   try {
     const repartidors = await prisma.users.findMany({
       where: {
-        role: 'repartidor',
+        role_rel: { name: 'repartidor' },
         is_active: true
       },
       select: { id: true, email: true, full_name: true }
@@ -48,13 +48,16 @@ shippingRouter.post('/quote', async (req: Request, res: Response) => {
       return false;
     });
 
-    // 3. Si no hay zona, aplicamos tarifa por defecto
+    // 3. Si no hay zona, aplicamos tarifa por defecto desde SITE_CONFIG o Zona "Nacional"
     if (!matchedZone) {
+      const nationalZone = await prisma.shipping_zones.findFirst({ where: { name: { contains: 'Nacional' }, is_active: true } });
+      const siteConfig = await prisma.site_config.findFirst();
+
       return res.json({
-        shipping_cost: 150,
-        zone_name: 'Nacional',
+        shipping_cost: nationalZone?.standard_rate || 150,
+        zone_name: nationalZone?.name || 'Nacional (Default)',
         free_shipping: false,
-        reason: 'Tarifa estándar nacional.'
+        reason: nationalZone ? `Tarifa base configurada.` : 'Tarifa estÃ¡ndar nacional (Fallback).'
       });
     }
 
@@ -78,7 +81,7 @@ shippingRouter.post('/quote', async (req: Request, res: Response) => {
 });
 
 // ─── GET /api/v1/shipping/shipments (LOGÍSTICA BASADA EN VENTAS REALES) ───
-shippingRouter.get('/shipments', authenticate, requireRole('admin', 'webmaster', 'empleado', 'repartidor'), async (req: Request, res: Response) => {
+shippingRouter.get('/shipments', authenticate, requirePermission('shipping:view'), async (req: Request, res: Response) => {
   const { status, search } = req.query;
 
   try {
@@ -142,9 +145,9 @@ shippingRouter.get('/shipments', authenticate, requireRole('admin', 'webmaster',
 
 // ─── PUT /api/v1/shipping/:id/status (Actualización Unificada) ──────────────
 // NOTA: :id puede ser el shipment_id o si es 0, usamos el sale_id del cuerpo
-shippingRouter.put('/:id/status', authenticate, requireRole('admin', 'webmaster', 'empleado', 'repartidor'), async (req: Request, res: Response) => {
+shippingRouter.put('/:id/status', authenticate, requirePermission('shipping:manage'), async (req: Request, res: Response) => {
   const shipmentId = Number(req.params.id);
-  const { status, tracking_code, carrier, notes, sale_id } = req.body;
+  const { status, tracking_code, carrier, notes, sale_id, shipping_cost } = req.body;
   const upperStatus = String(status).toUpperCase();
   const finalSaleId = sale_id || null;
 
@@ -190,13 +193,15 @@ shippingRouter.put('/:id/status', authenticate, requireRole('admin', 'webmaster'
           status: upperStatus,
           tracking_code,
           carrier,
-          notes: finalNotes
+          notes: finalNotes,
+          shipping_cost: shipping_cost ? Number(shipping_cost) : undefined
         },
         update: {
           status: upperStatus,
           tracking_code,
           carrier,
           notes: finalNotes,
+          shipping_cost: shipping_cost ? Number(shipping_cost) : undefined,
           updated_at: new Date()
         }
       });

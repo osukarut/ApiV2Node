@@ -1,30 +1,39 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
-import { authenticate, requireRole } from '../middleware/auth';
+import { authenticate, requireRole, requirePermission } from '../middleware/auth';
 
 export const notificationsRouter = Router();
 
 // ─── GET /api/v1/notifications/configs ──────────────────────
-notificationsRouter.get('/configs', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+notificationsRouter.get('/configs', authenticate, requirePermission('notifications:manage'), async (req: Request, res: Response) => {
   try {
     // 1. Obtener Roles Reales y tipos actuales
     const allRoles = await prisma.roles.findMany({ where: { is_active: true } });
     const currentConfigs = await (prisma as any).notification_configs.findMany();
     
     const notifTypes = [
-        "Orden Creada", "Nueva Venta Online", "Venta en Tienda", "Actualización de Envío",
-        "Entrada de Inventario", "Producto Agregado", "Producto Actualizado", "Nueva Categoría",
-        "Carga Masiva de Productos", "Stock Bajo", "Cambio de Rol", "Nueva Reseña", "Nueva Calificación"
+        // ─ Ventas y Pedidos ──────────────────────────────────────
+        "Orden Creada", "Nueva Venta Online", "Venta en Tienda",
+        "Actualización de Envío", "Pedido Cancelado", "Pago Aprobado",
+        // ─ Inventario y Productos ─────────────────────────────
+        "Entrada de Inventario", "Producto Agregado", "Producto Actualizado",
+        "Nueva Categoría", "Carga Masiva de Productos", "Stock Bajo",
+        // ─ Usuarios y Seguridad ──────────────────────────────
+        "Cambio de Rol", "Promoción de Rol", "Audit", "Security",
+        // ─ Reseñas ───────────────────────────────────────────
+        "Nueva Reseña", "Nueva Calificación",
+        // ─ Configuración del Sitio ─────────────────────────────
+        "Cambio de Diseño", "Seguridad de Pagos", "Ajuste de SMTP", "Cambio de Banner",
     ];
 
     // 2. Identificar si faltan combinaciones (Role x Type)
     const missingData = [];
     const defaults: Record<string, string[]> = {
-        "customer": ["Orden Creada", "Actualización de Envío", "Cambio de Rol"],
-        "repartidor": ["Nueva Venta Online", "Actualización de Envío", "Orden Creada"],
-        "empleado": ["Producto Agregado", "Producto Actualizado", "Entrada de Inventario", "Nueva Categoría", "Stock Bajo"],
-        "admin": notifTypes,
-        "webmaster": notifTypes
+        "customer":    ["Orden Creada", "Actualización de Envío", "Cambio de Rol", "Pago Aprobado"],
+        "repartidor":  ["Nueva Venta Online", "Actualización de Envío", "Orden Creada"],
+        "empleado":    ["Producto Agregado", "Producto Actualizado", "Entrada de Inventario", "Nueva Categoría", "Stock Bajo", "Orden Creada"],
+        "admin":       notifTypes,
+        "webmaster":   notifTypes
     };
 
     for (const role of allRoles) {
@@ -63,7 +72,7 @@ notificationsRouter.get('/configs', authenticate, requireRole('admin', 'webmaste
 });
 
 // ─── PUT /api/v1/notifications/configs/:id ──────────────────
-notificationsRouter.put('/configs/:id', authenticate, requireRole('webmaster', 'admin'), async (req: Request, res: Response) => {
+notificationsRouter.put('/configs/:id', authenticate, requirePermission('notifications:manage'), async (req: Request, res: Response) => {
   const { is_enabled } = req.body;
   const updated = await (prisma as any).notification_configs.update({
     where: { id: Number(req.params.id) },
@@ -73,13 +82,17 @@ notificationsRouter.put('/configs/:id', authenticate, requireRole('webmaster', '
 });
 
 // ─── GET /api/v1/notifications/ ──────────────────────────────
-notificationsRouter.get('/', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+notificationsRouter.get('/', authenticate, async (req: Request, res: Response) => {
   // Obtener tipos habilitados para el rol del usuario
   const enabledConfigs = await (prisma as any).notification_configs.findMany({
     where: { role: req.user!.role, is_enabled: true },
     select: { notification_type: true }
   });
   const enabledTypes = enabledConfigs.map((c: any) => c.notification_type);
+
+  if (enabledTypes.length === 0) {
+    return res.status(403).json({ detail: 'Notificaciones no habilitadas para este rol' });
+  }
 
   const notifications = await prisma.notifications.findMany({
     where: {
@@ -166,6 +179,6 @@ notificationsRouter.get('/unread-count', authenticate, async (req: Request, res:
       ]
     }
   });
-  return res.json({ count });
+  return res.json({ count, has_notifications: enabledTypes.length > 0 });
 });
 

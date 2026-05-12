@@ -7,8 +7,11 @@ import { sendOrderCancelledEmail } from './emailService';
  * Equivalente al background task del app/main.py de FastAPI.
  */
 export async function cancelPendingOrders() {
+  const siteConfig = await prisma.site_config.findFirst();
+  const reservationHours = siteConfig?.stock_reservation_hours || 48;
+  
   const deadline = new Date();
-  deadline.setHours(deadline.getHours() - 48);
+  deadline.setHours(deadline.getHours() - reservationHours);
 
   // Buscar órdenes pendientes vencidas
   const expiredOrders = await prisma.sales.findMany({
@@ -49,7 +52,7 @@ export async function cancelPendingOrders() {
       data: {
         title: 'Pedido cancelado automáticamente',
         message: `El pedido #${sale.reference || 'N/A'} de ${(sale as any).users.email} fue cancelado por falta de pago (+48h). Stock restaurado.`,
-        type: 'warning',
+        type: 'Pedido Cancelado',
         target_role: 'admin',
         link: '/admin/pedidos',
       },

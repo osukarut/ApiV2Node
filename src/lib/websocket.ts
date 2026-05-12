@@ -1,9 +1,21 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import { Server } from 'http';
 import jwt from 'jsonwebtoken';
+import { Server as SocketIOServer } from 'socket.io';
 
 interface AuthenticatedSocket extends WebSocket {
   user?: any;
+}
+
+// ─── Registro compartido de Socket.IO (rompe dependencia circular) ───
+let _io: SocketIOServer | null = null;
+
+export function setIo(io: SocketIOServer) {
+  _io = io;
+}
+
+export function getIo(): SocketIOServer | null {
+  return _io;
 }
 
 class WebSocketManager {

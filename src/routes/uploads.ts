@@ -9,7 +9,10 @@ export const uploadsRouter = Router();
 // Configurar almacenamiento dinámico según la categoría
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    const category = req.body.category || 'misc';
+    // Sanitizar la categoría para prevenir Path Traversal
+    const rawCategory = req.body.category || 'misc';
+    const category = rawCategory.replace(/[^a-zA-Z0-9_-]/g, '').substring(0, 50);
+    
     const dir = path.join(__dirname, '..', '..', 'content', category);
     
     if (!fs.existsSync(dir)) {
@@ -34,10 +37,14 @@ const upload = multer({
     const allowedExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp4', '.webm', '.mov'];
     const ext = path.extname(file.originalname).toLowerCase();
 
-    if (allowedMime.includes(file.mimetype) || allowedExt.includes(ext)) {
+    // Endurecimiento: Validamos tanto MIME como extensión
+    const isValidMime = allowedMime.includes(file.mimetype);
+    const isValidExt = allowedExt.includes(ext);
+
+    if (isValidMime && isValidExt) {
       cb(null, true);
     } else {
-      cb(new Error(`Tipo de archivo no permitido: ${file.mimetype} (${ext})`));
+      cb(new Error(`Tipo de archivo no permitido o extensión inválida`));
     }
   }
 });

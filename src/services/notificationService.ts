@@ -1,4 +1,5 @@
 import prisma from '../lib/prisma';
+import { getIo } from '../lib/websocket';
 
 export async function createNotification(data: {
   title: string;
@@ -9,7 +10,7 @@ export async function createNotification(data: {
   link?: string;
 }) {
   try {
-    const { io } = require('../server');
+    const io = getIo();
 
     // 1. DETERMINAR SI EL DESTINATARIO TIENE PERMISO (Gobernabilidad)
     // Buscamos el rol del destinatario (si es userId) o los roles configurados

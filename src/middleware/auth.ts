@@ -10,6 +10,7 @@ declare global {
         id: number;
         email: string;
         role: string;
+        role_id: number;
         full_name: string | null;
       };
     }
@@ -26,11 +27,22 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
   const token = authHeader.split(' ')[1];
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET!) as any;
-    const user = await prisma.users.findUnique({ where: { email: payload.sub } });
-    if (!user || !user.is_active) {
-      return res.status(401).json({ detail: 'Usuario no encontrado o inactivo' });
+    const user = await prisma.users.findUnique({ 
+      where: { email: payload.sub },
+      include: { role_rel: true }
+    });
+    
+    if (!user || !user.is_active || !user.role_id) {
+      return res.status(401).json({ detail: 'Usuario no autorizado o sin rol asignado' });
     }
-    req.user = { id: user.id, email: user.email, role: user.role, full_name: user.full_name };
+    
+    req.user = { 
+      id: user.id, 
+      email: user.email, 
+      role: user.role_rel?.name || user.role, 
+      role_id: user.role_id,
+      full_name: user.full_name 
+    };
     next();
   } catch (err) {
     return res.status(401).json({ detail: 'Token inválido o expirado' });
@@ -56,16 +68,16 @@ export const requirePermission = (code: string) => {
     // Webmaster bypass
     if (req.user.role === 'webmaster') return next();
 
-    // Buscar en la tabla de permisos del rol
+    // Buscar en la tabla de permisos del rol mediante relaciÃ³n
     const rolePerm = await prisma.role_permissions.findFirst({
       where: {
-        role: req.user.role,
+        role_id: req.user.role_id,
         permission: { code }
       }
     });
 
     if (!rolePerm) {
-      console.warn(`[AUTH] requirePermission: Usuario ${req.user.email} con rol ${req.user.role} no tiene permiso: ${code}`);
+      console.warn(`[AUTH] requirePermission: Usuario ${req.user.email} con rol_id ${req.user.role_id} no tiene permiso: ${code}`);
       return res.status(403).json({ detail: `No tienes el permiso requerido: ${code}` });
     }
     

@@ -15,7 +15,9 @@ adminRouter.get('/stats', authenticate, requireRole('admin', 'webmaster', 'emple
       pendingShipmentsCount,
       lowStockCount,
       recentSalesData,
-      allProducts
+      allProducts,
+      siteConfig,
+      shippingRevenueData
     ] = await Promise.all([
       prisma.products.count({ where: { is_active: true } }),
       prisma.sales.count({ where: { payment_status: 'approved' } }),
@@ -33,8 +35,17 @@ adminRouter.get('/stats', authenticate, requireRole('admin', 'webmaster', 'emple
       prisma.products.findMany({
         where: { is_active: true },
         select: { price: true, cost: true, stock: true, has_iva: true, is_offer: true, offer_price: true }
+      }),
+      prisma.site_config.findFirst(),
+      // FIX 9 — Ingresos reales de envío (antes era 5% inventado)
+      prisma.sales.aggregate({
+        _sum: { shipping_cost: true },
+        where: { payment_status: 'approved' }
       })
     ]);
+
+    const taxRatePercent = siteConfig?.tax_rate ? Number(siteConfig.tax_rate) : 16.00;
+    const taxMultiplier = 1 + (taxRatePercent / 100);
 
     let inventoryValRetail = 0;
     let inventoryValCost = 0;
@@ -54,7 +65,7 @@ adminRouter.get('/stats', authenticate, requireRole('admin', 'webmaster', 'emple
       inventoryValCost += currentCost * stock;
 
       // 3. Proyección Neta (Descontando IVA si aplica)
-      const priceWithoutIva = p.has_iva ? (currentPrice / 1.16) : currentPrice;
+      const priceWithoutIva = p.has_iva ? (currentPrice / taxMultiplier) : currentPrice;
       projectedNetSales += priceWithoutIva * stock;
     });
 
@@ -79,7 +90,7 @@ adminRouter.get('/stats', authenticate, requireRole('admin', 'webmaster', 'emple
         
         // Descontar IVA del precio de venta para cálculo de utilidad real si aplica
         const isIvaProduct = detail.products?.has_iva || false;
-        const netPrice = isIvaProduct ? (unitPrice / 1.16) : unitPrice;
+        const netPrice = isIvaProduct ? (unitPrice / taxMultiplier) : unitPrice;
         
         const itemCostTotal = cost * quantity;
         totalCostSold += itemCostTotal;
@@ -96,7 +107,7 @@ adminRouter.get('/stats', authenticate, requireRole('admin', 'webmaster', 'emple
       total_products: totalProducts || 0,
       total_sales_count: totalSalesCount || 0,
       total_revenue: totalRevenue || 0,
-      total_shipping_revenue: (totalRevenue * 0.05) || 0,
+      total_shipping_revenue: Number(shippingRevenueData._sum.shipping_cost || 0),
       net_profit_products: realNetProfit || 0,
       cogs: totalCostSold || 0, // INVERSIÓN RECUPERADA
       inventory_val_cost: inventoryValCost || 0,
@@ -120,25 +131,9 @@ adminRouter.get('/stats', authenticate, requireRole('admin', 'webmaster', 'emple
   }
 });
 
-// ─── GET /api/v1/admin/users (Compatibilidad - aunque el front usa auth/users) ─
-adminRouter.get('/users_legacy', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
-  const users = await prisma.users.findMany({
-    select: {
-      id: true, email: true, full_name: true, phone: true,
-      role: true, is_active: true, rfc: true, created_at: true,
-    },
-    orderBy: { created_at: 'desc' },
-  });
-  return res.json(users);
-});
 
-// ─── PUT /api/v1/admin/users/:id (Admin) ─────────────────────
-adminRouter.put('/users/:id', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
-  const { role, is_active } = req.body;
-  const user = await prisma.users.update({
-    where: { id: Number(req.params.id) },
-    data: { role, is_active },
-    select: { id: true, email: true, role: true, is_active: true },
-  });
-  return res.json(user);
-});
+// FIX 19 y 20 — Rutas eliminadas (2026-04-28):
+// - GET  /admin/users_legacy  → Nunca llamada por el frontend. Eliminada.
+// - PUT  /admin/users/:id     → Duplicaba authRouter.put('/users/:id') sin auditoría ni notif de rol.
+//   La versión correcta y completa vive en src/routes/auth.ts línea 274.
+

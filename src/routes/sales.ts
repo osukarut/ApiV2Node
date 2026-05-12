@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { MercadoPagoConfig, Preference, Payment as MPPayment } from 'mercadopago';
 import prisma from '../lib/prisma';
-import { authenticate, requireRole } from '../middleware/auth';
+import { authenticate, requireRole, requirePermission } from '../middleware/auth';
 import { createNotification } from '../services/notificationService';
 import { sendOrderConfirmationEmail, sendPaymentConfirmedEmail, sendOrderCancelledEmail } from '../services/emailService';
 
@@ -35,7 +35,7 @@ salesRouter.get('/config', async (req: Request, res: Response) => {
 });
 
 // --- GET /api/v1/sales/ (Admin) ---
-salesRouter.get('/', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+salesRouter.get('/', authenticate, requirePermission('orders:view'), async (req: Request, res: Response) => {
   const { status, skip = 0, limit = 100 } = req.query;
   const where: any = {};
   if (status && status !== 'all') {
@@ -91,9 +91,9 @@ salesRouter.get('/my-sales', authenticate, async (req: Request, res: Response) =
   // Mapear para que el frontend reciba lo que espera
   const results = sales.map((s: any) => ({
     ...s,
-    total_amount: Number(s.total_amount?.toString() || s.total?.toString() || 0),
+    total_amount: Number(s.total_amount?.toString() || 0),
     shipping_cost: Number(s.shipping_cost?.toString() || 0),
-    customer_email: s.users?.email || 'Anónimo',
+    customer_email: s.users?.email || 'AnÃ³nimo',
     customer_name: s.users?.full_name || 'Sin Nombre',
     customer_rfc: s.users?.rfc || 'N/A'
   }));
@@ -104,7 +104,7 @@ salesRouter.get('/my-sales', authenticate, async (req: Request, res: Response) =
 // --- POST /api/v1/sales/online (Crear Orden Online) ---
 salesRouter.post('/online', authenticate, async (req: Request, res: Response) => {
   try {
-    const { items, shipping_address, notes, shipping_cost, payment_method } = req.body;
+    const { items, shipping_address, notes, shipping_cost, payment_method, shipping_city, shipping_state, shipping_zip, shipping_neighborhood } = req.body;
     const user = await prisma.users.findUnique({ where: { id: req.user!.id } });
     if (!user) return res.status(404).json({ detail: 'Usuario no encontrado' });
 
@@ -124,6 +124,11 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
       return res.status(429).json({ detail: 'Ya hay un proceso de compra en curso. Por favor espera un momento.' });
     }
 
+    // Obtener la tasa de IVA desde la base de datos (Ej: 16.00)
+    const siteConfig = await prisma.site_config.findFirst();
+    const taxRatePercent = siteConfig?.tax_rate ? Number(siteConfig.tax_rate) : 16.00;
+    const taxMultiplier = 1 + (taxRatePercent / 100);
+
     // 1. Validar Stock y Calcular Totales
     let subtotal = 0;
     const enrichedItems = [];
@@ -139,8 +144,8 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
       // Cálculo de precio base (Normal u Oferta)
       let basePrice = product.is_offer && product.offer_price ? Number(product.offer_price) : Number(product.price);
 
-      // Aplicar IVA si corresponde (16%)
-      const finalPrice = product.has_iva ? (basePrice * 1.16) : basePrice;
+      // Aplicar IVA dinámico si corresponde
+      const finalPrice = product.has_iva ? (basePrice * taxMultiplier) : basePrice;
 
       subtotal += finalPrice * item.quantity;
       enrichedItems.push({
@@ -157,6 +162,16 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
 
     // 2. Crear Venta y Descontar Stock (OPERACIÓN ATÓMICA)
     const { sale } = await prisma.$transaction(async (tx) => {
+      // 1. Bloqueo a nivel de fila (FOR UPDATE) y validación de stock real en transacción
+      for (const item of enrichedItems) {
+        const products: any[] = await tx.$queryRaw`SELECT stock, name FROM products WHERE id = ${Number(item.product_id)} FOR UPDATE`;
+        const product = products[0];
+        
+        if (!product || product.stock < item.quantity) {
+          throw new Error(`Stock insuficiente para: ${product?.name || 'producto'}`);
+        }
+      }
+
       const newSale = await tx.sales.create({
         data: {
           reference,
@@ -167,7 +182,11 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
           payment_status: 'pending',
           delivery_type: payment_method === 'Tienda' ? 'pickup' : 'shipping',
           notes,
-          shipping_address: req.body.shipping_address,
+          shipping_address,
+          shipping_city,
+          shipping_state,
+          shipping_zip,
+          shipping_neighborhood,
           billing_name: user.full_name,
           billing_rfc: user.rfc,
           sale_details: {
@@ -190,6 +209,8 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
       }
 
       return { sale: newSale };
+    }, {
+      timeout: 5000 // Timeout estricto de 5 segundos para evitar deadlocks
     });
 
     // ─── CENTINELA DE STOCK BAJO ───
@@ -303,7 +324,7 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
       // Actualizar con ID de preferencia
       await prisma.sales.update({
         where: { id: sale.id },
-        data: { mp_preapproval_id: prefResult.id }
+        data: { mp_preference_id: prefResult.id }
       });
 
       // 5. Notificar al STAFF involucrado (Según configuración en /admin/notifications-control)
@@ -438,57 +459,57 @@ salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Re
     }
   }
 
-  // --- GET /api/v1/sales/verify-payment/:id (Para sincronización de Frontend) ---
-  salesRouter.get('/verify-payment/:pid', async (req: Request, res: Response) => {
-    const paymentId = req.params.pid;
-    const saleId = req.query.sale_id ? Number(req.query.sale_id) : null;
-
-    try {
-      const paymentConfig = await prisma.payment_config.findFirst({
-        where: { provider: 'mercadopago', is_active: true }
-      });
-
-      if (!paymentConfig) return res.status(500).json({ detail: 'Sin config de pago' });
-
-      const client = new MercadoPagoConfig({ accessToken: paymentConfig.access_token });
-      const mpPayment = new MPPayment(client);
-
-      // Si es un pago simulado de sandbox o test local
-      if (paymentId === "sandbox_simulated" && saleId) {
-        return res.json({ status: "approved", sale_id: saleId });
-      }
-
-      const data = await mpPayment.get({ id: Number(paymentId) });
-      const status = data.status;
-      const externalReference = data.external_reference || saleId;
-
-      if (status === 'approved' && externalReference) {
-        // Sincronizar DB por si el webhook no ha llegado aún
-        await prisma.sales.update({
-          where: { id: Number(externalReference) },
-          data: {
-            payment_status: 'approved',
-            mp_payment_id: String(paymentId)
-          }
-        });
-      }
-
-      return res.json({
-        status,
-        sale_id: externalReference,
-        payment_id: paymentId
-      });
-    } catch (err: any) {
-      console.error('[VERIFY_PAYMENT_ERROR]', err.message);
-      return res.status(500).json({ detail: err.message });
-    }
-  });
-
   return res.json({ status: sale.payment_status, sale_id: sale.id });
 });
 
+// --- GET /api/v1/sales/verify-payment/:pid (Para sincronización de Frontend) ---
+salesRouter.get('/verify-payment/:pid', async (req: Request, res: Response) => {
+  const paymentId = req.params.pid;
+  const saleId = req.query.sale_id ? Number(req.query.sale_id) : null;
+
+  try {
+    const paymentConfig = await prisma.payment_config.findFirst({
+      where: { provider: 'mercadopago', is_active: true }
+    });
+
+    if (!paymentConfig) return res.status(500).json({ detail: 'Sin config de pago' });
+
+    const client = new MercadoPagoConfig({ accessToken: paymentConfig.access_token });
+    const mpPayment = new MPPayment(client);
+
+    // Si es un pago simulado de sandbox o test local
+    if (paymentId === "sandbox_simulated" && saleId) {
+      return res.json({ status: "approved", sale_id: saleId });
+    }
+
+    const data = await mpPayment.get({ id: Number(paymentId) });
+    const status = data.status;
+    const externalReference = data.external_reference || saleId;
+
+    if (status === 'approved' && externalReference) {
+      // Sincronizar DB por si el webhook no ha llegado aún
+      await prisma.sales.update({
+        where: { id: Number(externalReference) },
+        data: {
+          payment_status: 'approved',
+          mp_payment_id: String(paymentId)
+        }
+      });
+    }
+
+    return res.json({
+      status,
+      sale_id: externalReference,
+      payment_id: paymentId
+    });
+  } catch (err: any) {
+    console.error('[VERIFY_PAYMENT_ERROR]', err.message);
+    return res.status(500).json({ detail: err.message });
+  }
+});
+
 // --- PUT /api/v1/sales/online/:id/approve ---
-salesRouter.put('/online/:id/approve', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+salesRouter.put('/online/:id/approve', authenticate, requirePermission('orders:manage'), async (req: Request, res: Response) => {
   const saleId = Number(req.params.id);
   const sale = await prisma.sales.findUnique({ where: { id: saleId } });
   if (!sale) return res.status(404).json({ detail: 'Venta no encontrada' });
@@ -518,7 +539,7 @@ salesRouter.put('/online/:id/approve', authenticate, requireRole('admin', 'webma
 });
 
 // --- PUT /api/v1/sales/online/:id/cancel ---
-salesRouter.put('/online/:id/cancel', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+salesRouter.put('/online/:id/cancel', authenticate, requirePermission('orders:manage'), async (req: Request, res: Response) => {
   const saleId = Number(req.params.id);
   const sale = await prisma.sales.findUnique({ where: { id: saleId }, include: { sale_details: true } });
   if (!sale) return res.status(404).json({ detail: 'Venta no encontrada' });
@@ -559,7 +580,7 @@ salesRouter.put('/online/:id/cancel', authenticate, requireRole('admin', 'webmas
 });
 
 // --- PUT /api/v1/sales/online/:id/shipping ---
-salesRouter.put('/online/:id/shipping', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+salesRouter.put('/online/:id/shipping', authenticate, requirePermission('orders:manage'), async (req: Request, res: Response) => {
   const saleId = Number(req.params.id);
   const { status, tracking_company, tracking_number } = req.body;
 
@@ -650,6 +671,9 @@ salesRouter.post('/webhook', async (req: Request, res: Response) => {
             customer_name: sale.billing_name || sale.users.full_name,
             customer_rfc: sale.billing_rfc || sale.users.rfc,
             dest_address: sale.shipping_address,
+            dest_city: sale.shipping_city,
+            dest_state: sale.shipping_state,
+            dest_zip: sale.shipping_zip
           },
           update: {}
         });

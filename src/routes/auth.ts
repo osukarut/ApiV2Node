@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { z } from 'zod';
+import rateLimit from 'express-rate-limit';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole, requirePermission } from '../middleware/auth';
 import {
@@ -25,8 +26,17 @@ function codeExpiry(): Date {
   return d;
 }
 
+// ─── Limitador para Auth (Fuerza Bruta) ──────────────────────────
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutos
+  max: 10, // Máximo 10 intentos de login/registro
+  message: { detail: 'Demasiados intentos. Intente de nuevo en 15 minutos.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // ─── POST /api/v1/auth/register ──────────────────────────────
-authRouter.post('/register', async (req: Request, res: Response) => {
+authRouter.post('/register', authLimiter, async (req: Request, res: Response) => {
   try {
     const { email, password, full_name } = req.body;
     if (!email || !password) return res.status(400).json({ detail: 'Email y contraseña son requeridos' });
@@ -38,16 +48,22 @@ authRouter.post('/register', async (req: Request, res: Response) => {
     const code = generateCode();
     const expires = codeExpiry();
 
-    // Verificar si SMTP está activo (hay credenciales en DB)
-    const smtpActive = !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASSWORD
-      && !process.env.SMTP_HOST.includes('mailtrap') === false || true);
-    // Si no hay SMTP real, nace verificado
-    const isVerified = false; // forzar verificación siempre; cambiar a `!smtpActive` si se desea
+    // FIX 29-30: Verificar si SMTP está activo (hay credenciales activas en DB o env)
+    const dbSmtp = await prisma.email_credentials.findFirst({ where: { is_active: true } });
+    const envSmtp = !!(process.env.SMTP_HOST && process.env.SMTP_USER);
+    const smtpActive = !!dbSmtp || envSmtp;
+    
+    // Si no hay SMTP activo, el usuario nace verificado para evitar que se quede bloqueado
+    const isVerified = !smtpActive;
+
+    // Asignar rol de cliente por defecto (ID 3 segÃºn nuestra migraciÃ³n)
+    const clientRole = await prisma.roles.findUnique({ where: { name: 'cliente' } });
 
     const user = await prisma.users.create({
       data: {
         email, hashed_password: hashed, full_name,
         is_verified: isVerified,
+        role_id: clientRole?.id || 3,
         verification_code: isVerified ? null : code,
         verification_code_expires_at: isVerified ? null : expires,
       },
@@ -134,25 +150,30 @@ authRouter.patch('/update-unverified-email', async (req: Request, res: Response)
 });
 
 // ─── POST /api/v1/auth/login ──────────────────────────────────
-authRouter.post('/login', async (req: Request, res: Response) => {
+authRouter.post('/login', authLimiter, async (req: Request, res: Response) => {
   try {
     const { email, password } = req.body;
-    const user = await prisma.users.findUnique({ where: { email } });
-    if (!user || !user.is_active) return res.status(401).json({ detail: 'Credenciales incorrectas' });
+    if (!email || !password) return res.status(400).json({ detail: 'Email y contraseña son requeridos' });
+
+    const user = await prisma.users.findUnique({ 
+      where: { email },
+      include: { role_rel: true } 
+    });
+    if (!user || !user.is_active || !user.role_id) return res.status(401).json({ detail: 'Credenciales incorrectas' });
 
     const valid = await bcrypt.compare(password, user.hashed_password);
     if (!valid) return res.status(401).json({ detail: 'Credenciales incorrectas' });
 
-    // Obtener permisos del rol
+    // Obtener permisos del rol mediante ID
     const rolePerms = await prisma.role_permissions.findMany({
-      where: { role: user.role },
+      where: { role_id: user.role_id },
       include: { permission: true },
     });
     const permissions = rolePerms.map((rp: any) => rp.permission.code);
 
     const expireHours = parseInt(process.env.JWT_EXPIRE_HOURS || '8');
     const token = jwt.sign(
-      { sub: user.email, role: user.role, id: user.id },
+      { sub: user.email, role: user.role_rel?.name || user.role, role_id: user.role_id, id: user.id },
       process.env.JWT_SECRET!,
       { expiresIn: expireHours * 3600 }
     );
@@ -164,7 +185,8 @@ authRouter.post('/login', async (req: Request, res: Response) => {
         id: user.id,
         email: user.email,
         full_name: user.full_name || '',
-        role: user.role,
+        role: user.role_rel?.name || user.role,
+        role_id: user.role_id,
         is_verified: user.is_verified,
         permissions,
       },
@@ -180,22 +202,23 @@ authRouter.get('/me', authenticate, async (req: Request, res: Response) => {
     where: { id: req.user!.id },
     select: {
       id: true, email: true, full_name: true, phone: true,
-      avatar_url: true, rfc: true, 
+      avatar_url: true, rfc: true, role_id: true,
       company_name: true, role: true, is_active: true,
       is_verified: true, created_at: true,
+      role_rel: { select: { name: true, display_name: true } },
     },
   });
 
   if (!user) return res.status(404).json({ detail: 'Usuario no encontrado' });
 
-  // Obtener permisos actualizados
+  // Obtener permisos actualizados mediante ID
   const rolePerms = await prisma.role_permissions.findMany({
-    where: { role: user.role },
+    where: { role_id: user.role_id ?? undefined },
     include: { permission: true },
   });
   const permissions = rolePerms.map((rp: any) => rp.permission.code);
 
-  return res.json({ ...user, permissions });
+  return res.json({ ...user, role: user.role_rel?.name || user.role, permissions });
 });
 
 // ─── PUT /api/v1/auth/me ─────────────────────────────────────
@@ -209,7 +232,7 @@ authRouter.put('/me', authenticate, async (req: Request, res: Response) => {
 });
 
 // ─── GET /api/v1/auth/users (Admin) ──────────────────────────
-authRouter.get('/users', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+authRouter.get('/users', authenticate, requirePermission('users:view'), async (req: Request, res: Response) => {
   const { search, skip = 0, limit = 50 } = req.query;
   const where: any = {}; // Mostrar todos los usuarios para poder administrarlos
   if (search) {
@@ -232,7 +255,7 @@ authRouter.get('/users', authenticate, requireRole('admin', 'webmaster'), async 
 });
 
 // ─── POST /api/v1/auth/admin-create-user (Admin) ─────────────
-authRouter.post('/admin-create-user', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+authRouter.post('/admin-create-user', authenticate, requirePermission('users:manage'), async (req: Request, res: Response) => {
   console.log('[AUTH] Petición de creación administrativa recibida');
   try {
     const { email, password, full_name, role } = req.body;
@@ -248,7 +271,7 @@ authRouter.post('/admin-create-user', authenticate, requireRole('admin', 'webmas
         email,
         hashed_password: hashed,
         full_name,
-        role: role.toLowerCase(),
+        role_id: Number(role), // Recibimos el ID desde el frontend actualizado
         is_verified: true, // AUTO-VERIFICADO por admin
         is_active: true
       }
@@ -271,7 +294,7 @@ authRouter.post('/admin-create-user', authenticate, requireRole('admin', 'webmas
 });
 
 // ─── PUT /api/v1/auth/users/:id (Admin) ──────────────────────
-authRouter.put('/users/:id', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+authRouter.put('/users/:id', authenticate, requirePermission('users:manage'), async (req: Request, res: Response) => {
   const target = await prisma.users.findUnique({ where: { id: Number(req.params.id) } });
   if (!target) return res.status(404).json({ detail: 'Usuario no encontrado' });
   if (target.role === 'webmaster' && req.user!.role !== 'webmaster') {
@@ -281,31 +304,40 @@ authRouter.put('/users/:id', authenticate, requireRole('admin', 'webmaster'), as
   const { full_name, role, email, is_active } = req.body;
 
   // ─── AUDITORÍA DE PROMOCIÓN DE ROL ───
-  if (role && role !== target.role) {
-    // 1. Notificación Personal al usuario afectado
+  if (role && Number(role) !== target.role_id) {
+    const roleRecord = await prisma.roles.findUnique({ where: { id: Number(role) } });
+    // 1. NotificaciÃ³n Personal al usuario afectado
     createNotification({
       title: 'Tu Rol ha Cambiado',
-      message: `Tu nivel de acceso en BioSäni ha sido actualizado a: ${role.toUpperCase()}.`,
-      type: 'Promoción de Rol',
+      message: `Tu nivel de acceso en BioSÃ¤ni ha sido actualizado a: ${roleRecord?.display_name.toUpperCase()}.`,
+      type: 'PromociÃ³n de Rol',
       userId: target.id,
       link: '/profile'
     });
 
-    // 2. Notificación de Auditoría para el Staff (Gobernada por panel)
+    // 2. NotificaciÃ³n de AuditorÃa para el Staff (Gobernada por panel)
     createNotification({
-      title: 'Promoción de Usuario',
-      message: `${req.user?.full_name || req.user?.email} cambió el rol de ${target.full_name || target.email} de ${target.role} a ${role}.`,
-      type: 'Promoción de Rol',
+      title: 'PromociÃ³n de Usuario',
+      message: `${req.user?.full_name || req.user?.email} cambiÃ³ el rol de ${target.full_name || target.email} al rol ID ${role}.`,
+      type: 'PromociÃ³n de Rol',
       link: '/admin/usuarios'
     });
   }
 
-  await prisma.users.update({ where: { id: target.id }, data: { full_name, role, email, is_active } });
+  await prisma.users.update({ 
+    where: { id: target.id }, 
+    data: { 
+        full_name, 
+        role_id: role ? Number(role) : undefined, 
+        email, 
+        is_active 
+    } 
+  });
   return res.json({ message: 'Usuario actualizado' });
 });
 
 // ─── DELETE /api/v1/auth/users/:id (Admin) ───────────────────
-authRouter.delete('/users/:id', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+authRouter.delete('/users/:id', authenticate, requirePermission('users:manage'), async (req: Request, res: Response) => {
   const target = await prisma.users.findUnique({ where: { id: Number(req.params.id) } });
   if (!target) return res.status(404).json({ detail: 'Usuario no encontrado' });
   if (target.role === 'webmaster' && req.user!.role !== 'webmaster') {
@@ -316,7 +348,7 @@ authRouter.delete('/users/:id', authenticate, requireRole('admin', 'webmaster'),
 });
 
 // ─── POST /api/v1/auth/users/:id/change-password (Admin) ─────
-authRouter.post('/users/:id/change-password', authenticate, requireRole('admin', 'webmaster'), async (req: Request, res: Response) => {
+authRouter.post('/users/:id/change-password', authenticate, requirePermission('users:manage'), async (req: Request, res: Response) => {
   const { new_password } = req.body;
   if (!new_password) return res.status(400).json({ detail: 'Nueva contraseña requerida' });
   const hashed = await bcrypt.hash(new_password, 10);
@@ -330,11 +362,7 @@ authRouter.get('/smtp-status', async (req: Request, res: Response) => {
   return res.json({ smtp_active: !!cred });
 });
 
-// ─── GET /api/v1/auth/smtp-status ────────────────────────────
-authRouter.get('/smtp-status', async (req: Request, res: Response) => {
-  const cred = await prisma.email_credentials.findFirst({ where: { is_active: true } });
-  return res.json({ smtp_active: !!cred });
-});
+// (Ruta smtp-status eliminada — era un duplicado de la línea 327)
 // ─── POST /api/v1/auth/forgot-password ───────────────────────
 authRouter.post('/forgot-password', async (req: Request, res: Response) => {
   const { email } = req.body;

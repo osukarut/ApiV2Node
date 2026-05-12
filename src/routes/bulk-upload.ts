@@ -1,10 +1,11 @@
 import { Router, Request, Response } from 'express';
 import * as XLSX from 'xlsx';
 import prisma from '../lib/prisma';
-import { authenticate, requireRole } from '../middleware/auth';
+import { authenticate, requireRole, requirePermission } from '../middleware/auth';
 import { upload } from '../middleware/upload';
 import { createNotification } from '../services/notificationService';
 import fs from 'fs';
+import path from 'path';
 
 export const bulkUploadRouter = Router();
 
@@ -35,7 +36,8 @@ bulkUploadRouter.get('/template', async (req: Request, res: Response) => {
                 weight_kg: 0.5,
                 height_cm: 10,
                 width_cm: 10,
-                depth_cm: 10
+                depth_cm: 10,
+                sizes: 'S, M, L'
             }
         ];
 
@@ -52,11 +54,21 @@ bulkUploadRouter.get('/template', async (req: Request, res: Response) => {
         const wsCats = XLSX.utils.json_to_sheet(categoryRef);
         XLSX.utils.book_append_sheet(wb, wsCats, "REFERENCIA CATEGORIAS");
 
-        // 4. Enviar
+        // 4. Método Ultra-Robusto: Archivo físico temporal único + res.download
         const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-        res.setHeader('Content-Disposition', 'attachment; filename=Biosani_Bulk_Upload_V2.xlsx');
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        return res.send(buffer);
+        const tempPath = path.join(__dirname, `../../content/misc/template_${Date.now()}.xlsx`);
+        
+        // Asegurar que la carpeta existe
+        const dir = path.dirname(tempPath);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        
+        fs.writeFileSync(tempPath, buffer);
+        
+        return res.download(tempPath, 'Biosani_Plantilla_Productos.xlsx', (err) => {
+            if (err) console.error('Error en download:', err);
+            // Borramos el archivo después de enviarlo para no llenar el disco
+            if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+        });
 
     } catch (error: any) {
         console.error('[TEMPLATE ERROR]', error);
@@ -65,7 +77,7 @@ bulkUploadRouter.get('/template', async (req: Request, res: Response) => {
 });
 
 // ─── POST /api/v1/bulk-upload/upload (Alias para /bulk-upload) ──────
-bulkUploadRouter.post(['/upload', '/bulk-upload'], authenticate, requireRole('admin', 'webmaster'), upload.single('file'), async (req: Request, res: Response) => {
+bulkUploadRouter.post(['/upload', '/bulk-upload'], authenticate, requirePermission('bulk_upload:execute'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         if (!req.file) return res.status(400).json({ detail: 'Archivo no encontrado' });
 
@@ -77,44 +89,96 @@ bulkUploadRouter.post(['/upload', '/bulk-upload'], authenticate, requireRole('ad
         let updated = 0;
         let errors = [];
 
-        // 2. Procesar Iterativamente
-        for (const row of data) {
+        // 2. Procesar por Lotes (Chunks) con Transacción y Upsert
+        const chunkSize = 50;
+        let rowIndex = 1; // Fila 1 es el header, los datos empiezan en la 2
+        
+        for (let i = 0; i < data.length; i += chunkSize) {
+            const chunk = data.slice(i, i + chunkSize);
+            
             try {
-                const sku = String(row.sku || '').trim();
-                if (!sku) continue;
+                // Intentamos procesar el lote completo en una transacción
+                await prisma.$transaction(async (tx) => {
+                    for (const row of chunk) {
+                        const sku = String(row.sku || '').trim();
+                        if (!sku) continue;
 
-                const payload: any = {
-                    name: String(row.name || 'Sin nombre'),
-                    description: String(row.description || ''),
-                    price: parseFloat(row.price) || 0,
-                    cost: parseFloat(row.cost) || 0,
-                    stock: parseInt(row.stock) || 0,
-                    min_stock: parseInt(row.min_stock) || 5,
-                    category_id: parseInt(row.category_id) || null,
-                    unit_of_measure: String(row.unit_of_measure || 'Unidad'),
-                    barcode: String(row.barcode || ''),
-                    is_offer: String(row.is_offer_SI_NO).toUpperCase() === 'SI',
-                    offer_price: parseFloat(row.offer_price) || null,
-                    has_iva: String(row.has_iva_SI_NO).toUpperCase() === 'SI',
-                    weight_kg: parseFloat(row.weight_kg) || 0,
-                    width_cm: parseFloat(row.width_cm) || 0,
-                    height_cm: parseFloat(row.height_cm) || 0,
-                    depth_cm: parseFloat(row.depth_cm) || 0,
-                    is_active: true
-                };
+                        const payload = {
+                            name: String(row.name || 'Sin nombre'),
+                            description: String(row.description || ''),
+                            price: parseFloat(row.price) || 0,
+                            cost: parseFloat(row.cost) || 0,
+                            stock: parseInt(row.stock) || 0,
+                            min_stock: parseInt(row.min_stock) || 5,
+                            category_id: parseInt(row.category_id) || null,
+                            unit_of_measure: String(row.unit_of_measure || 'Unidad'),
+                            barcode: String(row.barcode || ''),
+                            is_offer: String(row.is_offer_SI_NO).toUpperCase() === 'SI',
+                            offer_price: parseFloat(row.offer_price) || null,
+                            has_iva: String(row.has_iva_SI_NO).toUpperCase() === 'SI',
+                            weight_kg: parseFloat(row.weight_kg) || 0,
+                            width_cm: parseFloat(row.width_cm) || 0,
+                            height_cm: parseFloat(row.height_cm) || 0,
+                            depth_cm: parseFloat(row.depth_cm) || 0,
+                            sizes: String(row.sizes || ''),
+                            is_active: true
+                        };
 
-                // Lógica de "UPSERT" 
-                const exists = await prisma.products.findUnique({ where: { sku } });
-
-                if (exists) {
-                    await prisma.products.update({ where: { sku }, data: payload });
-                    updated++;
-                } else {
-                    await prisma.products.create({ data: { ...payload, sku } });
-                    created++;
-                }
+                        await tx.products.upsert({
+                            where: { sku },
+                            update: payload,
+                            create: { ...payload, sku }
+                        });
+                    }
+                });
+                
+                updated += chunk.length; // Los contamos como procesados
+                rowIndex += chunk.length;
             } catch (err: any) {
-                errors.push(`Error en fila ${row.sku || 'N/A'}: ${err.message}`);
+                // Si el lote falla, procesamos fila por fila para capturar el error específico
+                let localRowIndex = rowIndex;
+                for (const row of chunk) {
+                    localRowIndex++;
+                    const sku = String(row.sku || '').trim();
+                    if (!sku) continue;
+
+                    try {
+                        const payload = {
+                            name: String(row.name || 'Sin nombre'),
+                            description: String(row.description || ''),
+                            price: parseFloat(row.price) || 0,
+                            cost: parseFloat(row.cost) || 0,
+                            stock: parseInt(row.stock) || 0,
+                            min_stock: parseInt(row.min_stock) || 5,
+                            category_id: parseInt(row.category_id) || null,
+                            unit_of_measure: String(row.unit_of_measure || 'Unidad'),
+                            barcode: String(row.barcode || ''),
+                            is_offer: String(row.is_offer_SI_NO).toUpperCase() === 'SI',
+                            offer_price: parseFloat(row.offer_price) || null,
+                            has_iva: String(row.has_iva_SI_NO).toUpperCase() === 'SI',
+                            weight_kg: parseFloat(row.weight_kg) || 0,
+                            width_cm: parseFloat(row.width_cm) || 0,
+                            height_cm: parseFloat(row.height_cm) || 0,
+                            depth_cm: parseFloat(row.depth_cm) || 0,
+                            sizes: String(row.sizes || ''),
+                            is_active: true
+                        };
+
+                        await prisma.products.upsert({
+                            where: { sku },
+                            update: payload,
+                            create: { ...payload, sku }
+                        });
+                        created++; // En el fallback podemos contar los que sí pasaron
+                    } catch (rowErr: any) {
+                        errors.push({
+                            fila: localRowIndex,
+                            sku: sku,
+                            error: rowErr.message
+                        });
+                    }
+                }
+                rowIndex += chunk.length;
             }
         }
 

@@ -30,32 +30,33 @@ rolesRouter.get('/permissions/all', authenticate, requirePermission('permissions
   return res.json(perms);
 });
 
-// --- GET /api/v1/roles/:role/permissions (Listar Permisos de un Rol Específico) ---
-rolesRouter.get('/:role/permissions', authenticate, requirePermission('permissions:manage'), async (req: Request, res: Response) => {
+// --- GET /api/v1/roles/:id/permissions (Listar Permisos de un Rol EspecÃfico) ---
+rolesRouter.get('/:id/permissions', authenticate, requirePermission('permissions:manage'), async (req: Request, res: Response) => {
+  const roleId = Number(req.params.id);
   const rolePerms = await prisma.role_permissions.findMany({
-    where: { role: req.params.role },
+    where: { role_id: roleId },
     include: { permission: true },
   });
-  return res.json({ role: req.params.role, permissions: rolePerms.map((rp: any) => rp.permission.code) });
+  return res.json({ role_id: roleId, permissions: rolePerms.map((rp: any) => rp.permission.code) });
 });
 
-// --- POST /api/v1/roles/:role/permissions (Guardar Permisos de un Rol) ---
-rolesRouter.post('/:role/permissions', authenticate, requirePermission('permissions:manage'), async (req: Request, res: Response) => {
+// --- POST /api/v1/roles/:id/permissions (Guardar Permisos de un Rol) ---
+rolesRouter.post('/:id/permissions', authenticate, requirePermission('permissions:manage'), async (req: Request, res: Response) => {
   const { permissions } = req.body; // array de codes
-  const role = req.params.role;
+  const roleId = Number(req.params.id);
 
   // Eliminar permisos actuales del rol
-  await prisma.role_permissions.deleteMany({ where: { role } });
+  await prisma.role_permissions.deleteMany({ where: { role_id: roleId } });
 
   // Agregar los nuevos
   for (const code of permissions) {
     const perm = await prisma.permissions.findUnique({ where: { code } });
     if (perm) {
-      await prisma.role_permissions.create({ data: { role, permission_id: perm.id } });
+      await prisma.role_permissions.create({ data: { role_id: roleId, permission_id: perm.id } });
     }
   }
 
-  return res.json({ message: `Permisos actualizados para el rol ${role}` });
+  return res.json({ message: `Permisos actualizados para el rol ID: ${roleId}` });
 });
 
 // --- POST /api/v1/roles (Crear Nuevo Rol) ---

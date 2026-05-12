@@ -5,6 +5,8 @@ import path from 'path';
 import http from 'http';
 import { Server } from 'socket.io';
 import cron from 'node-cron';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 
 // Rutas Reales
 import { authRouter } from './routes/auth';
@@ -21,9 +23,14 @@ import { uploadsRouter } from './routes/uploads';
 import { emailTemplatesRouter } from './routes/emailTemplates';
 import { bulkUploadRouter } from './routes/bulk-upload';
 import { rolesRouter } from './routes/roles';
+import { couponsRouter } from './routes/coupons';
+import { reviewsRouter } from './routes/reviews';
+import cartRouter from './routes/cart';
 
 // Servicios
 import { cancelPendingOrders } from './services/cronService';
+import { runCrmRetentionEngine } from './services/crmService';
+import { setIo } from './lib/websocket';
 
 dotenv.config();
 
@@ -36,8 +43,54 @@ export const io = new Server(server, {
   },
 });
 
-// Middleware
-app.use(cors());
+// Registrar io en el módulo websocket para romper la dependencia circular con notificationService
+setIo(io);
+
+// Middleware de Seguridad (Configurado para permitir media y assets locales)
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      imgSrc: ["'self'", "data:", "blob:", "http://127.0.0.1:3001", "https://ui.shadcn.com"],
+      mediaSrc: ["'self'", "data:", "blob:", "http://127.0.0.1:3001"],
+      connectSrc: ["'self'", "ws:", "http://127.0.0.1:3001"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+    },
+  },
+  crossOriginResourcePolicy: { policy: "cross-origin" }
+}));
+
+// Rate Limiting Global: Ajustado para permitir navegación fluida en SPAs chatties
+const globalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutos
+  max: process.env.NODE_ENV === 'production' ? 1000 : 10000, 
+  message: { detail: 'Demasiadas peticiones desde esta IP, intente de nuevo en 15 minutos.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use(globalLimiter);
+
+// CORS: Lee origenes permitidos desde la variable de entorno CORS_ALLOWED_ORIGINS
+const corsOrigins = process.env.CORS_ALLOWED_ORIGINS
+  ? process.env.CORS_ALLOWED_ORIGINS.split(',')
+  : ['http://localhost:3000', 'http://127.0.0.1:3000'];
+
+app.use(cors({
+  origin: (origin, callback) => {
+    // Permitir peticiones sin origin (Postman, mobile apps, webhooks de Mercado Pago)
+    if (!origin) return callback(null, true);
+    if (corsOrigins.includes(origin)) return callback(null, true);
+    callback(new Error(`CORS: Origen ${origin} no permitido`));
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-session-id'],
+}));
+
+// Confiamos en el primer proxy reverso (nginx / IIS ARR) para obtener IP real del cliente
+app.set('trust proxy', 1);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -60,7 +113,7 @@ app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/roles', rolesRouter); 
 app.use('/api/v1', webmasterRouter); 
 app.use('/api/v1/sales', salesRouter);
-app.use('/api/v1/products', inventoryRouter); 
+app.use('/api/v1/products', inventoryRouter); // LEGACY (DEPRECADO) - Usar /inventory
 app.use('/api/v1/inventory', inventoryRouter); 
 app.use('/api/v1/categories', categoriesRouter);
 app.use('/api/v1/shipping', shippingRouter);
@@ -75,6 +128,9 @@ app.use('/api/v1/wishlist', wishlistRouter);
 app.use('/api/v1/uploads', uploadsRouter);
 app.use('/api/v1/email-templates', emailTemplatesRouter);
 app.use('/api/v1/bulk-upload', bulkUploadRouter);
+app.use('/api/v1/coupons', couponsRouter);
+app.use('/api/v1/reviews', reviewsRouter);
+app.use('/api/v1/cart', cartRouter);
 
 // Socket.io Connection
 io.on('connection', (socket) => {
@@ -95,10 +151,31 @@ cron.schedule('0 * * * *', async () => {
   await cancelPendingOrders();
 });
 
+// ─── CRM RETENTION ENGINE ────────────
+
+// cron.schedule('0 * * * *', async () => {
+//   // Corre cada hora para buscar carritos abandonados
+//   await runCrmRetentionEngine();
+// });
+
 const port = parseInt(process.env.PORT || '3001', 10);
 
 server.listen(port, '0.0.0.0', () => {
    console.log(`🚀 Servidor activo en puerto ${port}`);
+});
+
+// ─── MANEJO GLOBAL DE ERRORES (SANITIZACIÓN) ────────────
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  console.error('[SERVER ERROR]:', err);
+  
+  // No exponemos detalles técnicos en producción
+  const message = process.env.NODE_ENV === 'production' 
+    ? 'Ocurrió un error interno en el servidor' 
+    : err.message;
+
+  res.status(err.status || 500).json({
+    detail: message
+  });
 });
 
 export default app;
