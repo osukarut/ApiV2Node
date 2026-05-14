@@ -294,10 +294,12 @@ authRouter.post('/admin-create-user', authenticate, requirePermission('users:man
 });
 
 // ─── PUT /api/v1/auth/users/:id (Admin) ──────────────────────
-authRouter.put('/users/:id', authenticate, requirePermission('users:manage'), async (req: Request, res: Response) => {
-  const target = await prisma.users.findUnique({ where: { id: Number(req.params.id) } });
+  const target = await prisma.users.findUnique({ 
+    where: { id: Number(req.params.id) },
+    include: { role_rel: true }
+  });
   if (!target) return res.status(404).json({ detail: 'Usuario no encontrado' });
-  if (target.role === 'webmaster' && req.user!.role !== 'webmaster') {
+  if (target.role_rel.name === 'webmaster' && req.user!.role !== 'webmaster') {
     return res.status(403).json({ detail: 'No puedes modificar a un webmaster' });
   }
 
@@ -338,9 +340,12 @@ authRouter.put('/users/:id', authenticate, requirePermission('users:manage'), as
 
 // ─── DELETE /api/v1/auth/users/:id (Admin) ───────────────────
 authRouter.delete('/users/:id', authenticate, requirePermission('users:manage'), async (req: Request, res: Response) => {
-  const target = await prisma.users.findUnique({ where: { id: Number(req.params.id) } });
+  const target = await prisma.users.findUnique({ 
+    where: { id: Number(req.params.id) },
+    include: { role_rel: true }
+  });
   if (!target) return res.status(404).json({ detail: 'Usuario no encontrado' });
-  if (target.role === 'webmaster' && req.user!.role !== 'webmaster') {
+  if (target.role_rel.name === 'webmaster' && req.user!.role !== 'webmaster') {
     return res.status(403).json({ detail: 'No puedes eliminar a un webmaster' });
   }
   await prisma.users.update({ where: { id: target.id }, data: { is_active: false } });
