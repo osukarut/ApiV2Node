@@ -57,5 +57,20 @@
     "prisma": "5.22.0",
     "ts-node": "10.9.2",
     "typescript": "5.7.3"
+  },
+  "libc": [
+    "glibc",
+    "musl"
+  ],
+  "os": [
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "optionalDependencies": {
+    "@img/sharp-linux-x64": "^0.34.5",
+    "@img/sharp-win32-x64": "^0.34.5"
   }
 }
