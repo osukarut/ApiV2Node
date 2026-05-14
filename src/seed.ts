@@ -94,7 +94,6 @@ async function main() {
   await prisma.users.upsert({
     where: { email: 'arturo.biosani@gmail.com' },
     update: {
-      role: webmasterRole.name,
       role_id: webmasterRole.id,
       hashed_password: hashedPassword,
       is_verified: true,
@@ -104,7 +103,6 @@ async function main() {
       email: 'arturo.biosani@gmail.com',
       hashed_password: hashedPassword,
       full_name: 'Arturo Webmaster',
-      role: webmasterRole.name,
       role_id: webmasterRole.id,
       is_active: true,
       is_verified: true,

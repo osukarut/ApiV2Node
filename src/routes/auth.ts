@@ -173,7 +173,7 @@ authRouter.post('/login', authLimiter, async (req: Request, res: Response) => {
 
     const expireHours = parseInt(process.env.JWT_EXPIRE_HOURS || '8');
     const token = jwt.sign(
-      { sub: user.email, role: user.role_rel?.name || user.role, role_id: user.role_id, id: user.id },
+      { sub: user.email, role: user.role_rel?.name, role_id: user.role_id, id: user.id },
       process.env.JWT_SECRET!,
       { expiresIn: expireHours * 3600 }
     );
@@ -185,7 +185,7 @@ authRouter.post('/login', authLimiter, async (req: Request, res: Response) => {
         id: user.id,
         email: user.email,
         full_name: user.full_name || '',
-        role: user.role_rel?.name || user.role,
+        role: user.role_rel?.name,
         role_id: user.role_id,
         is_verified: user.is_verified,
         permissions,
@@ -203,7 +203,7 @@ authRouter.get('/me', authenticate, async (req: Request, res: Response) => {
     select: {
       id: true, email: true, full_name: true, phone: true,
       avatar_url: true, rfc: true, role_id: true,
-      company_name: true, role: true, is_active: true,
+      company_name: true, is_active: true,
       is_verified: true, created_at: true,
       role_rel: { select: { name: true, display_name: true } },
     },
@@ -218,7 +218,7 @@ authRouter.get('/me', authenticate, async (req: Request, res: Response) => {
   });
   const permissions = rolePerms.map((rp: any) => rp.permission.code);
 
-  return res.json({ ...user, role: user.role_rel?.name || user.role, permissions });
+  return res.json({ ...user, role: user.role_rel?.name, permissions });
 });
 
 // ─── PUT /api/v1/auth/me ─────────────────────────────────────
@@ -242,11 +242,11 @@ authRouter.get('/users', authenticate, requirePermission('users:view'), async (r
     ];
   }
   // Admin no ve webmasters
-  if (req.user!.role === 'admin') where.role = { not: 'webmaster' };
+  if (req.user!.role === 'admin') where.role_rel = { name: { not: 'webmaster' } };
 
   const users = await prisma.users.findMany({
     where,
-    select: { id: true, email: true, full_name: true, role: true, is_active: true, rfc: true, created_at: true },
+    select: { id: true, email: true, full_name: true, is_active: true, rfc: true, created_at: true, role_rel: { select: { name: true } } },
     orderBy: { full_name: 'asc' },
     skip: Number(skip),
     take: Number(limit),

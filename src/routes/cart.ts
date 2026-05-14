@@ -10,9 +10,12 @@ const verifyOptionalToken = async (req: any, res: any, next: any) => {
         const token = authHeader.split(' ')[1];
         try {
             const payload = jwt.verify(token, process.env.JWT_SECRET!) as any;
-            const user = await prisma.users.findUnique({ where: { email: payload.sub } });
+            const user = await prisma.users.findUnique({ 
+                where: { email: payload.sub },
+                include: { role_rel: true }
+            });
             if (user && user.is_active) {
-                req.user = { id: user.id, email: user.email, role: user.role };
+                req.user = { id: user.id, email: user.email, role: user.role_rel.name };
             }
         } catch (err) {}
     }

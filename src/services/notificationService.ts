@@ -17,13 +17,15 @@ export async function createNotification(data: {
     
     if (data.userId) {
       // Caso: Notificación personal a un usuario específico
-      const user = await prisma.users.findUnique({ where: { id: data.userId }, select: { role: true } });
+      const user = await prisma.users.findUnique({ where: { id: data.userId }, include: { role_rel: true } });
       if (!user) return;
+
+      const roleName = user.role_rel.name;
 
       // Verificamos si el rol de este usuario tiene activado este tipo de notificación
       const config = await prisma.notification_configs.findFirst({
         where: {
-          role: user.role,
+          role: roleName,
           notification_type: data.type,
           is_enabled: true
         }
@@ -31,7 +33,7 @@ export async function createNotification(data: {
 
       // Si no tiene el interruptor encendido para su rol, NO se le envía nada.
       if (!config) {
-        console.log(`[NOTIF] El usuario ${data.userId} (Rol: ${user.role}) tiene desactivada la notif tipo '${data.type}'.`);
+        console.log(`[NOTIF] El usuario ${data.userId} (Rol: ${roleName}) tiene desactivada la notif tipo '${data.type}'.`);
         return;
       }
 

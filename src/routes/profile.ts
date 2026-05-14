@@ -15,9 +15,10 @@ profileRouter.get('/', authenticate, async (req: Request, res: Response) => {
       fiscal_regime: true, billing_email: true,
       company_name: true, professional_license: true, specialty: true,
       birthdate: true, gender: true,
-      role: true, is_active: true, is_verified: true, created_at: true,
+      role_rel: { select: { name: true } }, is_active: true, is_verified: true, created_at: true,
     },
   });
+  if (user) (user as any).role = user.role_rel?.name;
   return res.json(user);
 });
 
@@ -44,9 +45,10 @@ profileRouter.put('/', authenticate, async (req: Request, res: Response) => {
       },
       select: {
         id: true, email: true, full_name: true, rfc: true,
-        company_name: true, role: true, is_verified: true,
+        company_name: true, role_rel: { select: { name: true } }, is_verified: true,
       },
     });
+    if (updated) (updated as any).role = updated.role_rel?.name;
     return res.json(updated);
   } catch (err: any) {
     return res.status(400).json({ detail: err.message });

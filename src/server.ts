@@ -31,6 +31,7 @@ import cartRouter from './routes/cart';
 import { cancelPendingOrders } from './services/cronService';
 import { runCrmRetentionEngine } from './services/crmService';
 import { setIo } from './lib/websocket';
+import prisma from './lib/prisma';
 
 dotenv.config();
 
