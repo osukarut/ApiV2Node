@@ -294,6 +294,7 @@ authRouter.post('/admin-create-user', authenticate, requirePermission('users:man
 });
 
 // ─── PUT /api/v1/auth/users/:id (Admin) ──────────────────────
+authRouter.put('/users/:id', authenticate, requirePermission('users:manage'), async (req: Request, res: Response) => {
   const target = await prisma.users.findUnique({ 
     where: { id: Number(req.params.id) },
     include: { role_rel: true }
