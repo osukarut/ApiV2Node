@@ -387,6 +387,85 @@ salesRouter.post('/online', authenticate, async (req: Request, res: Response) =>
   }
 });
 
+// --- POST /api/v1/sales/online/:id/retry-payment (Reintentar Pago) ---
+salesRouter.post('/online/:id/retry-payment', authenticate, async (req: Request, res: Response) => {
+  const saleId = Number(req.params.id);
+  const sale = await prisma.sales.findUnique({
+    where: { id: saleId },
+    include: { sale_details: { include: { products: true } } }
+  });
+
+  if (!sale) return res.status(404).json({ detail: 'Venta no encontrada' });
+
+  // Si no es el dueño de la orden, denegar
+  if (sale.user_id !== req.user!.id) {
+    return res.status(403).json({ detail: 'No tienes permiso para pagar esta orden' });
+  }
+
+  // Solo se puede reintentar si está pendiente
+  if (sale.payment_status !== 'pending') {
+    return res.status(400).json({ detail: 'Esta orden ya fue procesada o cancelada' });
+  }
+
+  // Mercado Pago Preference - CARGAR DESDE DB
+  const paymentConfig = await prisma.payment_config.findFirst({
+    where: { provider: 'mercadopago', is_active: true }
+  });
+
+  if (!paymentConfig) {
+    return res.status(500).json({ detail: 'Configuración de Mercado Pago no encontrada' });
+  }
+
+  try {
+    const dynamicMP = new MercadoPagoConfig({
+      accessToken: paymentConfig.access_token,
+    });
+
+    const preference = new Preference(dynamicMP);
+    const origin = process.env.FRONTEND_URL || 'http://localhost:3000';
+    const isLocalhost = origin.includes('localhost') || origin.includes('127.0.0.1');
+    const autoReturnParam = (paymentConfig.is_sandbox && isLocalhost) ? undefined : 'approved';
+
+    const preferenceBody = {
+      external_reference: String(sale.id),
+      items: sale.sale_details.map(i => ({
+        id: String(i.product_id),
+        title: i.products?.name || "Producto Biosäni",
+        quantity: Number(i.quantity),
+        unit_price: Number(Number(i.unit_price).toFixed(2)),
+        currency_id: 'MXN',
+      })),
+      back_urls: {
+        success: paymentConfig.success_url || `${origin}/checkout/success`,
+        failure: paymentConfig.failure_url || `${origin}/checkout/failure`,
+        pending: paymentConfig.pending_url || `${origin}/checkout/pending`,
+      },
+      auto_return: autoReturnParam,
+      notification_url: paymentConfig.webhook_url || process.env.MP_WEBHOOK_URL,
+      binary_mode: true,
+    };
+
+    const prefResult = await preference.create({ body: preferenceBody });
+
+    // Actualizar con el nuevo ID de preferencia
+    await prisma.sales.update({
+      where: { id: sale.id },
+      data: { mp_preference_id: prefResult.id }
+    });
+
+    const finalInitPoint = paymentConfig.is_sandbox ? (prefResult.sandbox_init_point || prefResult.init_point) : prefResult.init_point;
+
+    return res.json({
+      init_point: finalInitPoint,
+      preference_id: prefResult.id
+    });
+
+  } catch (mpErr: any) {
+    console.error('[MERCADO_PAGO] Error crítico en reintento:', mpErr.message);
+    return res.status(500).json({ detail: 'Error al generar el link de pago' });
+  }
+});
+
 // --- GET /api/v1/sales/online/:id/status (Sync Activo con Mercado Pago) ---
 salesRouter.get('/online/:id/status', authenticate, async (req: Request, res: Response) => {
   const saleId = Number(req.params.id);

@@ -1,11 +1,11 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
-import { authenticate, requireRole } from '../middleware/auth';
+import { authenticate, requireRole, requirePermission } from '../middleware/auth';
 
 export const adminRouter = Router();
 
 // ─── GET /api/v1/dashboard/stats (Compatibilidad Frontend) ───
-adminRouter.get('/stats', authenticate, requireRole('admin', 'webmaster', 'empleado'), async (req: Request, res: Response) => {
+adminRouter.get('/stats', authenticate, requirePermission('stats:view'), async (req: Request, res: Response) => {
   try {
     console.log('PRISMA KEYS:', Object.keys(prisma).filter(k => !k.startsWith('$')));
     const [

@@ -54,12 +54,8 @@ model email_credentials {
   id            Int       @id @default(autoincrement())
   smtp_port     Int       @default(587)
   is_active     Boolean   @default(false)
-  from_email    String?   @db.VarChar(255)
   from_name     String?   @db.VarChar(100)
   name          String?   @db.VarChar(100)
-  smtp_host     String?   @db.VarChar(255)
-  smtp_pass     String?   @db.VarChar(255)
-  smtp_user     String?   @db.VarChar(255)
   provider_name String    @db.VarChar(50)
   smtp_server   String?   @db.VarChar(100)
   smtp_username String?   @db.VarChar(100)
@@ -445,7 +441,6 @@ model users {
   email                        String           @unique(map: "ix_users_email") @db.VarChar(255)
   hashed_password              String           @db.VarChar(255)
   full_name                    String?          @db.VarChar(255)
-  role                         String           @default("cliente") @db.VarChar(50)
   is_active                    Boolean          @default(true)
   created_at                   DateTime         @default(now())
   phone                        String?          @db.VarChar(50)
@@ -462,14 +457,14 @@ model users {
   is_verified                  Boolean          @default(false)
   verification_code            String?          @db.VarChar(10)
   verification_code_expires_at DateTime?
-  role_id                      Int?
+  role_id                      Int              @default(3)
   addresses                    addresses[]
   carts                        carts[]
   entries                      entries[]
   reviews                      reviews[]
   sales                        sales[]
   sales_cash                   sales_cash[]
-  role_rel                     roles?           @relation(fields: [role_id], references: [id])
+  role_rel                     roles            @relation(fields: [role_id], references: [id])
   wishlist_items               wishlist_items[]
 
   @@index([role_id], map: "users_role_id_fkey")

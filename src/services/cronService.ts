@@ -54,7 +54,7 @@ export async function cancelPendingOrders() {
         message: `El pedido #${sale.reference || 'N/A'} de ${(sale as any).users.email} fue cancelado por falta de pago (+48h). Stock restaurado.`,
         type: 'Pedido Cancelado',
         target_role: 'admin',
-        link: '/admin/pedidos',
+        link: '/admin/ventas',
       },
     });
     

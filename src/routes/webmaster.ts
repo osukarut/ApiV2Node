@@ -136,17 +136,17 @@ webmasterRouter.get('/social-links', async (req: Request, res: Response) => {
   return res.json(links);
 });
 
-webmasterRouter.post('/social-links', authenticate, requireRole('webmaster'), async (req: Request, res: Response) => {
+webmasterRouter.post('/social-links', authenticate, requirePermission('config:site'), async (req: Request, res: Response) => {
   const link = await prisma.social_links.create({ data: req.body });
   return res.status(201).json(link);
 });
 
-webmasterRouter.put('/social-links/:id', authenticate, requireRole('webmaster'), async (req: Request, res: Response) => {
+webmasterRouter.put('/social-links/:id', authenticate, requirePermission('config:site'), async (req: Request, res: Response) => {
   const link = await prisma.social_links.update({ where: { id: Number(req.params.id) }, data: req.body });
   return res.json(link);
 });
 
-webmasterRouter.delete('/social-links/:id', authenticate, requireRole('webmaster'), async (req: Request, res: Response) => {
+webmasterRouter.delete('/social-links/:id', authenticate, requirePermission('config:site'), async (req: Request, res: Response) => {
   await prisma.social_links.delete({ where: { id: Number(req.params.id) } });
   return res.json({ message: 'Red social eliminada' });
 });
@@ -188,7 +188,7 @@ webmasterRouter.put('/site-config', authenticate, requirePermission('config:site
     title: 'Ajuste de Diseño (SEO/Sitio)',
     message: `El usuario ${req.user?.full_name || req.user?.email} actualizó la configuración general o SEO del sitio.`,
     type: 'Cambio de Diseño',
-    link: '/admin/settings'
+    link: '/admin/theme'
   });
 
   return res.json(config);
@@ -222,7 +222,7 @@ webmasterRouter.put('/payment-config/:id', authenticate, requirePermission('conf
     title: '⚠️ Seguridad: Pasarela de Pagos',
     message: `¡Atención! ${req.user?.full_name || req.user?.email} modificó las credenciales de pago (${updated.provider}).`,
     type: 'Seguridad de Pagos',
-    link: '/admin/settings'
+    link: '/admin/metodos-pago'
   });
 
   return res.json(updated);
@@ -280,7 +280,7 @@ webmasterRouter.put('/email-config/:id', authenticate, requirePermission('config
     title: 'Ajuste de Correo (SMTP)',
     message: `${req.user?.full_name || req.user?.email} actualizó las credenciales del servidor de correos.`,
     type: 'Ajuste de SMTP',
-    link: '/admin/settings'
+    link: '/admin/credenciales'
   });
 
   return res.json(cred);
@@ -413,7 +413,7 @@ webmasterRouter.put('/media/carousel/:id', authenticate, requirePermission('conf
     title: 'Banner Actualizado',
     message: `Se ha modificado una imagen del carrusel principal por ${req.user?.full_name || req.user?.email}.`,
     type: 'Cambio de Banner',
-    link: '/admin/banners'
+    link: '/admin/carrusel'
   });
 
   return res.json(item);

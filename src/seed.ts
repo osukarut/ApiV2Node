@@ -62,6 +62,7 @@ async function main() {
     { code: 'coupons:manage',  name: 'Gest. Cupones',  module: 'Marketing',     description: 'Crear, editar y desactivar cupones' },
     { code: 'crm:manage',      name: 'CRM',            module: 'Marketing',     description: 'Gestionar motor CRM y retención' },
     { code: 'notifications:manage', name: 'Notificaciones', module: 'Sistema', description: 'Configurar notificaciones del sistema' },
+    { code: 'stats:view',      name: 'Ver Estadísticas', module: 'Reportes',     description: 'Ver métricas y estadísticas del sitio' },
   ];
 
   for (const p of permissionsData) {
@@ -93,7 +94,7 @@ async function main() {
   await prisma.users.upsert({
     where: { email: 'arturo.biosani@gmail.com' },
     update: {
-      role: 'webmaster',
+      role: webmasterRole.name,
       role_id: webmasterRole.id,
       hashed_password: hashedPassword,
       is_verified: true,
@@ -103,7 +104,7 @@ async function main() {
       email: 'arturo.biosani@gmail.com',
       hashed_password: hashedPassword,
       full_name: 'Arturo Webmaster',
-      role: 'webmaster',
+      role: webmasterRole.name,
       role_id: webmasterRole.id,
       is_active: true,
       is_verified: true,

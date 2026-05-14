@@ -96,7 +96,31 @@ app.use(express.urlencoded({ extended: true }));
 
 // ─── CARPETAS ESTÁTICAS (IMÁGENES) ───────────────────────────
 app.use('/content', express.static(path.join(__dirname, '../content')));
-app.use('/uploads', express.static(path.join(__dirname, '../content/misc')));
+
+import sharp from 'sharp';
+
+// 2. Validación de archivos locales: Fallback global para evitar 404s en el Frontend
+// Si express.static no encuentra el archivo en /content, este middleware responde con
+// un PNG generado a partir del SVG. Next.js acepta PNGs para optimización, evitando errores 400 y 404.
+const placeholderSvg = Buffer.from(
+  `<svg viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="200" height="200" fill="#F8FAFC" /><rect x="0" y="0" width="200" height="200" stroke="#E2E8F0" stroke-width="2" fill="none" /><rect x="40" y="50" width="120" height="100" rx="10" stroke="#CBD5E1" stroke-width="4" fill="#F1F5F9" /><rect x="90" y="68" width="20" height="64" rx="5" fill="#94A3B8" /><rect x="68" y="90" width="64" height="20" rx="5" fill="#94A3B8" /><text x="100" y="175" font-family="system-ui, sans-serif" font-size="11" fill="#94A3B8" text-anchor="middle">Sin imagen</text></svg>`,
+  'utf-8'
+);
+
+let fallbackPngBuffer: Buffer | null = null;
+sharp(placeholderSvg).png().toBuffer().then(buf => {
+  fallbackPngBuffer = buf;
+}).catch(err => console.error("Error generando PNG fallback:", err));
+
+app.use('/content', (req, res, next) => {
+  if (fallbackPngBuffer) {
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.status(200).send(fallbackPngBuffer);
+  } else {
+    res.status(404).send('Not found');
+  }
+});
 
 // Inyectar Socket.io
 app.use((req: any, res, next) => {
@@ -113,7 +137,6 @@ app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/roles', rolesRouter); 
 app.use('/api/v1', webmasterRouter); 
 app.use('/api/v1/sales', salesRouter);
-app.use('/api/v1/products', inventoryRouter); // LEGACY (DEPRECADO) - Usar /inventory
 app.use('/api/v1/inventory', inventoryRouter); 
 app.use('/api/v1/categories', categoriesRouter);
 app.use('/api/v1/shipping', shippingRouter);
@@ -134,7 +157,6 @@ app.use('/api/v1/cart', cartRouter);
 
 // Socket.io Connection
 io.on('connection', (socket) => {
-  // console.log('Nuevo cliente Socket.io conectado:', socket.id);
   socket.on('disconnect', () => {
     // console.log('Cliente desconectado:', socket.id);
   });
@@ -147,14 +169,12 @@ app.get('/', (req, res) => {
 
 // ─── ROBOT CRON ────────────
 cron.schedule('0 * * * *', async () => {
-  // console.log('[CRON] Verificando pedidos pendientes vencidos...');
   await cancelPendingOrders();
 });
 
 // ─── CRM RETENTION ENGINE ────────────
-
+// Desactivado temporalmente para pruebas de rendimiento
 // cron.schedule('0 * * * *', async () => {
-//   // Corre cada hora para buscar carritos abandonados
 //   await runCrmRetentionEngine();
 // });
 
@@ -175,6 +195,27 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 
   res.status(err.status || 500).json({
     detail: message
+  });
+});
+
+// ─── BLINDAJE CONTRA CAÍDAS (PANIC PROTECTION) ────────────
+process.on('uncaughtException', (err) => {
+  console.error('💥 UNCAUGHT EXCEPTION! Apagando servidor de forma segura...', err);
+  // En producción, aquí se podría integrar con un logger externo (Sentry/NewRelic)
+  process.exit(1);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('💥 UNHANDLED REJECTION! Promesa no manejada:', promise, 'razón:', reason);
+});
+
+// Cierre de seguridad (Graceful Shutdown)
+process.on('SIGTERM', () => {
+  console.log('🛑 SIGTERM RECIBIDO. Cerrando conexiones...');
+  server.close(() => {
+    prisma.$disconnect();
+    console.log('✨ Servidor y base de datos cerrados.');
+    process.exit(0);
   });
 });
 

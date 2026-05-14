@@ -70,12 +70,12 @@ async function getTransporter() {
   if (activeCreds) {
     return {
       transporter: nodemailer.createTransport({
-        host: activeCreds.smtp_server || activeCreds.smtp_host || '',
+        host: activeCreds.smtp_server || '',
         port: Number(activeCreds.smtp_port || 587),
         secure: Number(activeCreds.smtp_port) === 465,
         auth: {
-          user: activeCreds.smtp_username || activeCreds.smtp_user || '',
-          pass: activeCreds.smtp_password || activeCreds.smtp_pass || '',
+          user: activeCreds.smtp_username || '',
+          pass: activeCreds.smtp_password || '',
         },
       }),
       fromEmail: `"${activeCreds.sender_name || 'BioSäni'}" <${activeCreds.sender_email || 'noreply@biosani.mx'}>`

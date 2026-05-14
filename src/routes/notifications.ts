@@ -91,7 +91,9 @@ notificationsRouter.get('/', authenticate, async (req: Request, res: Response) =
   const enabledTypes = enabledConfigs.map((c: any) => c.notification_type);
 
   if (enabledTypes.length === 0) {
-    return res.status(403).json({ detail: 'Notificaciones no habilitadas para este rol' });
+    // Si no hay tipos habilitados para este rol (por ejemplo, base de datos nueva),
+    // devolvemos un array vacío en lugar de un error 403.
+    return res.json([]);
   }
 
   const notifications = await prisma.notifications.findMany({

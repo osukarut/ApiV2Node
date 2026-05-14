@@ -3,6 +3,8 @@ import prisma from '../lib/prisma';
 import { authenticate, requireRole, requirePermission } from '../middleware/auth';
 import { upload } from '../middleware/upload';
 import { createNotification } from '../services/notificationService';
+import fs from 'fs';
+import path from 'path';
 
 export const inventoryRouter = Router();
 
@@ -50,7 +52,19 @@ inventoryRouter.get('/', async (req: Request, res: Response) => {
     prisma.products.count({ where })
   ]);
 
-  return res.json({ products, total });
+  // Validamos dinámicamente si las imágenes existen en el disco
+  const processedProducts = products.map(product => {
+    if (product.image_url && product.image_url.startsWith('/content/')) {
+      const filePath = path.join(__dirname, '..', '..', product.image_url);
+      if (!fs.existsSync(filePath)) {
+        // Si no existe el archivo, limpiamos la URL para que el front use el fallback
+        product.image_url = null;
+      }
+    }
+    return product;
+  });
+
+  return res.json({ products: processedProducts, total });
 });
 
 // ─── GET /api/v1/inventory/max-price (Para calibrar el slider) ───
@@ -148,6 +162,59 @@ inventoryRouter.put('/:id', authenticate, requirePermission('products:edit'), as
     });
 
     return res.json(product);
+  } catch (err: any) {
+    return res.status(400).json({ detail: err.message });
+  }
+});
+
+// ─── POST /api/v1/inventory/:id/images ─────────────────────────
+inventoryRouter.post('/:id/images', authenticate, requirePermission('products:edit'), async (req: Request, res: Response) => {
+  try {
+    const { image_url, sort_order } = req.body;
+    const productId = Number(req.params.id);
+
+    const newImage = await prisma.product_images.create({
+      data: {
+        product_id: productId,
+        image_url,
+        sort_order: sort_order || 0
+      }
+    });
+
+    return res.status(201).json(newImage);
+  } catch (err: any) {
+    return res.status(400).json({ detail: err.message });
+  }
+});
+
+// ─── DELETE /api/v1/inventory/:id/images/:imageId ──────────────
+inventoryRouter.delete('/:id/images/:imageId', authenticate, requirePermission('products:edit'), async (req: Request, res: Response) => {
+  try {
+    const imageId = Number(req.params.imageId);
+
+    await prisma.product_images.delete({
+      where: { id: imageId }
+    });
+
+    return res.json({ message: 'Imagen eliminada correctamente' });
+  } catch (err: any) {
+    return res.status(400).json({ detail: err.message });
+  }
+});
+
+// ─── PUT /api/v1/inventory/:id/images/reorder ──────────────────
+inventoryRouter.put('/:id/images/reorder', authenticate, requirePermission('products:edit'), async (req: Request, res: Response) => {
+  try {
+    const { image_ids } = req.body; // Array de IDs en el nuevo orden
+    
+    for (let i = 0; i < image_ids.length; i++) {
+      await prisma.product_images.update({
+        where: { id: image_ids[i] },
+        data: { sort_order: i }
+      });
+    }
+
+    return res.json({ message: 'Orden de imágenes actualizado' });
   } catch (err: any) {
     return res.status(400).json({ detail: err.message });
   }
