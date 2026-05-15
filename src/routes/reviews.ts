@@ -4,7 +4,7 @@ import { authenticate, requireRole, requirePermission } from '../middleware/auth
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
-import sharp from 'sharp';
+import Jimp from 'jimp';
 
 export const reviewsRouter = Router();
 
@@ -87,11 +87,12 @@ reviewsRouter.post('/', authenticate, upload.array('images', 2), async (req: Req
                 const uniqueFilename = `${Date.now()}-${Math.round(Math.random() * 1e9)}.webp`;
                 const outputPath = path.join(dir, uniqueFilename);
 
-                // Comprimir y convertir a webp (máx 1000px ancho, calidad 80%)
-                await sharp(file.buffer)
-                    .resize({ width: 1000, withoutEnlargement: true })
-                    .webp({ quality: 80 })
-                    .toFile(outputPath);
+                // Comprimir y convertir a webp (máx 1000px ancho, calidad 80%) con Jimp
+                const image = await Jimp.read(file.buffer);
+                await image
+                    .resize(1000, Jimp.AUTO)
+                    .quality(80)
+                    .writeAsync(outputPath);
 
                 return prisma.review_images.create({
                     data: {

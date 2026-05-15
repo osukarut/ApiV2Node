@@ -98,20 +98,18 @@ app.use(express.urlencoded({ extended: true }));
 // ─── CARPETAS ESTÁTICAS (IMÁGENES) ───────────────────────────
 app.use('/content', express.static(path.join(__dirname, '../content')));
 
-import sharp from 'sharp';
-
-// 2. Validación de archivos locales: Fallback global para evitar 404s en el Frontend
-// Si express.static no encuentra el archivo en /content, este middleware responde con
-// un PNG generado a partir del SVG. Next.js acepta PNGs para optimización, evitando errores 400 y 404.
-const placeholderSvg = Buffer.from(
-  `<svg viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="200" height="200" fill="#F8FAFC" /><rect x="0" y="0" width="200" height="200" stroke="#E2E8F0" stroke-width="2" fill="none" /><rect x="40" y="50" width="120" height="100" rx="10" stroke="#CBD5E1" stroke-width="4" fill="#F1F5F9" /><rect x="90" y="68" width="20" height="64" rx="5" fill="#94A3B8" /><rect x="68" y="90" width="64" height="20" rx="5" fill="#94A3B8" /><text x="100" y="175" font-family="system-ui, sans-serif" font-size="11" fill="#94A3B8" text-anchor="middle">Sin imagen</text></svg>`,
-  'utf-8'
-);
+import Jimp from 'jimp';
 
 let fallbackPngBuffer: Buffer | null = null;
-sharp(placeholderSvg).png().toBuffer().then(buf => {
-  fallbackPngBuffer = buf;
-}).catch(err => console.error("Error generando PNG fallback:", err));
+
+// Generar un placeholder simple con Jimp
+new Jimp(200, 200, 0xF8FAFCFF, (err, image) => {
+  if (!err) {
+    image.getBuffer(Jimp.MIME_PNG, (err, buf) => {
+      if (!err) fallbackPngBuffer = buf;
+    });
+  }
+});
 
 app.use('/content', (req, res, next) => {
   if (fallbackPngBuffer) {

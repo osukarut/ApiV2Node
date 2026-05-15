@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
-import sharp from 'sharp';
+import Jimp from 'jimp';
 import { authenticate, requirePermission } from '../middleware/auth';
 
 export const uploadsRouter = Router();
@@ -70,14 +70,15 @@ uploadsRouter.post('/', authenticate, requirePermission('media:manage'), upload.
     const targetPath = path.join(dir, filename);
 
     if (!isVideo && req.file.mimetype.startsWith('image/') && req.file.mimetype !== 'image/gif') {
-      // Es una imagen, la procesamos con Sharp directamente desde el disco
+      // Es una imagen, la procesamos con Jimp
       filename = `${unique}.webp`;
       const webpPath = path.join(dir, filename);
       
-      await sharp(tempPath)
-        .resize({ width: 1200, withoutEnlargement: true })
-        .webp({ quality: 80 })
-        .toFile(webpPath);
+      const image = await Jimp.read(tempPath);
+      await image
+        .resize(1200, Jimp.AUTO)
+        .quality(80)
+        .writeAsync(webpPath);
       
       // Borramos el temporal original
       fs.unlinkSync(tempPath);
