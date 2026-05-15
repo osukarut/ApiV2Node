@@ -70,6 +70,11 @@ const globalLimiter = rateLimit({
   message: { detail: 'Demasiadas peticiones desde esta IP, intente de nuevo en 15 minutos.' },
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: (req) => {
+    // Limpiamos la IP eliminando el puerto si viniera incluido por el proxy (IIS)
+    const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
+    return ip.replace(/:\d+$/, ''); // Elimina el puerto al final si existe
+  }
 });
 app.use(globalLimiter);
 

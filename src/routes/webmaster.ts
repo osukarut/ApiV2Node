@@ -159,19 +159,33 @@ webmasterRouter.get('/site-config', async (req: Request, res: Response) => {
   const cached = cache.get('site_config');
   if (cached) return res.json(cached);
 
-  let config = await prisma.site_config.findFirst();
-  if (!config) {
-    config = await prisma.site_config.create({
-      data: {
-        site_name: 'Biosäni',
-        seo_title: 'Biosäni | Líderes en Material Dental y Médico',
-        seo_description: 'Distribución de material médico y dental de alta precisión.',
-        seo_keywords: 'dental, medico, salud, biosani',
-      },
-    });
+  try {
+    let config = await prisma.site_config.findFirst();
+    if (!config) {
+      config = await prisma.site_config.create({
+        data: {
+          site_name: 'Biosäni',
+          seo_title: 'Biosäni | Líderes en Material Dental y Médico',
+          seo_description: 'Distribución de material médico y dental de alta precisión.',
+          seo_keywords: 'dental, medico, salud, biosani',
+        },
+      });
+    }
+    cache.set('site_config', config);
+    return res.json(config);
+  } catch (err: any) {
+    console.error('⚠️ Error al cargar site_config (posible columna faltante):', err.message);
+    // Fallback manual para evitar que la API truene
+    const fallbackConfig = {
+      id: 1,
+      site_name: 'Biosäni (Modo Resiliencia)',
+      seo_title: 'Biosäni | Material Dental',
+      tax_rate: 16.00,
+      currency_code: 'MXN',
+      currency_symbol: '$'
+    };
+    return res.json(fallbackConfig);
   }
-  cache.set('site_config', config);
-  return res.json(config);
 });
 
 webmasterRouter.put('/site-config', authenticate, requirePermission('config:site'), async (req: Request, res: Response) => {
