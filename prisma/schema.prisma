@@ -42,6 +42,7 @@ model categories {
   image_url          String?      @db.VarChar(500)
   is_active          Boolean      @default(true)
   parent_category_id Int?
+  is_protected       Boolean      @default(false)
   updated_at         DateTime?    @db.DateTime(0)
   parent_category    categories?  @relation("Subcategories", fields: [parent_category_id], references: [category_id], onDelete: NoAction, onUpdate: NoAction)
   subcategories      categories[] @relation("Subcategories")

@@ -3,7 +3,7 @@ import { MercadoPagoConfig, Preference, Payment as MPPayment } from 'mercadopago
 import prisma from '../lib/prisma';
 import { authenticate, requireRole, requirePermission } from '../middleware/auth';
 import { createNotification } from '../services/notificationService';
-import { sendOrderConfirmationEmail, sendPaymentConfirmedEmail, sendOrderCancelledEmail } from '../services/emailService';
+import { sendOrderConfirmationEmail, sendPaymentConfirmedEmail, sendOrderCancelledEmail, sendShipmentUpdateEmail } from '../services/emailService';
 
 export const salesRouter = Router();
 
@@ -663,20 +663,64 @@ salesRouter.put('/online/:id/shipping', authenticate, requirePermission('orders:
   const saleId = Number(req.params.id);
   const { status, tracking_company, tracking_number } = req.body;
 
-  await prisma.shipments.upsert({
-    where: { sale_id: saleId },
-    create: {
-      sale_id: saleId,
-      status: status.toUpperCase(),
-      carrier: tracking_company,
-      tracking_code: tracking_number
-    },
-    update: {
-      status: status.toUpperCase(),
-      carrier: tracking_company,
-      tracking_code: tracking_number
-    }
+  // 1. Obtener la venta con el usuario asociado
+  const sale = await prisma.sales.findUnique({
+    where: { id: saleId },
+    include: { users: true }
   });
+
+  if (!sale) {
+    return res.status(404).json({ detail: "Venta no encontrada" });
+  }
+
+  // 2. Transacción o actualización conjunta en DB
+  await prisma.$transaction([
+    // Actualizar Shipments (historial detallado de envíos)
+    prisma.shipments.upsert({
+      where: { sale_id: saleId },
+      create: {
+        sale_id: saleId,
+        status: status.toUpperCase(),
+        carrier: tracking_company,
+        tracking_code: tracking_number
+      },
+      update: {
+        status: status.toUpperCase(),
+        carrier: tracking_company,
+        tracking_code: tracking_number
+      }
+    }),
+    // Sincronizar en la tabla de Sales principal
+    prisma.sales.update({
+      where: { id: saleId },
+      data: {
+        shipping_status: status.toLowerCase(),
+        tracking_company: tracking_company || null,
+        tracking_number: tracking_number || null
+      }
+    })
+  ]);
+
+  // 3. Crear notificación interna para la app
+  createNotification({
+    title: 'Actualización de Envío',
+    message: `Tu pedido #${saleId} ha cambiado su estado logístico a: ${status === 'shipped' || status === 'sent' ? 'Enviado' : status === 'delivered' ? 'Entregado' : status}.`,
+    type: 'Estado de Envío',
+    userId: sale.user_id,
+    link: `/profile`
+  }).catch(err => console.error('[NOTIF] Error en notificación de envío:', err.message));
+
+  // 4. Disparar correo de actualización si es enviado
+  if ((status.toLowerCase() === 'shipped' || status.toLowerCase() === 'sent') && sale.users?.email) {
+    sendShipmentUpdateEmail(
+      sale.users.email,
+      sale.users.full_name || sale.users.email,
+      String(saleId),
+      status,
+      tracking_number,
+      tracking_company
+    ).catch(err => console.error('[EMAIL] Error al enviar actualización de envío:', err.message));
+  }
 
   return res.json({ message: "Estado logístico actualizado con éxito", sale_id: saleId });
 });

@@ -38,8 +38,10 @@ const authLimiter = rateLimit({
 // ─── POST /api/v1/auth/register ──────────────────────────────
 authRouter.post('/register', authLimiter, async (req: Request, res: Response) => {
   try {
-    const { email, password, full_name } = req.body;
+    let { email, password, full_name } = req.body;
     if (!email || !password) return res.status(400).json({ detail: 'Email y contraseña son requeridos' });
+
+    email = email.trim().toLowerCase();
 
     const existing = await prisma.users.findUnique({ where: { email } });
     if (existing) return res.status(400).json({ detail: 'Email ya registrado' });
@@ -88,8 +90,10 @@ authRouter.post('/register', authLimiter, async (req: Request, res: Response) =>
 
 // ─── POST /api/v1/auth/verify-email ──────────────────────────
 authRouter.post('/verify-email', async (req: Request, res: Response) => {
-  const { email, code } = req.body;
+  let { email, code } = req.body;
   if (!email || !code) return res.status(400).json({ detail: 'Email y código son requeridos' });
+
+  email = email.trim().toLowerCase();
 
   const user = await prisma.users.findUnique({ where: { email } });
   if (!user) return res.status(404).json({ detail: 'Usuario no encontrado' });
@@ -110,8 +114,10 @@ authRouter.post('/verify-email', async (req: Request, res: Response) => {
 
 // ─── POST /api/v1/auth/resend-verification ───────────────────
 authRouter.post('/resend-verification', async (req: Request, res: Response) => {
-  const { email } = req.body;
+  let { email } = req.body;
   if (!email) return res.status(400).json({ detail: 'Email es requerido' });
+
+  email = email.trim().toLowerCase();
 
   const user = await prisma.users.findUnique({ where: { email } });
   if (!user) return res.status(404).json({ detail: 'Usuario no encontrado' });
@@ -129,8 +135,11 @@ authRouter.post('/resend-verification', async (req: Request, res: Response) => {
 
 // ─── PATCH /api/v1/auth/update-unverified-email ──────────────
 authRouter.patch('/update-unverified-email', async (req: Request, res: Response) => {
-  const { email, new_email } = req.body;
+  let { email, new_email } = req.body;
   if (!email || !new_email) return res.status(400).json({ detail: 'Email actual y nuevo son requeridos' });
+
+  email = email.trim().toLowerCase();
+  new_email = new_email.trim().toLowerCase();
 
   const user = await prisma.users.findUnique({ where: { email } });
   if (!user) return res.status(404).json({ detail: 'Usuario no encontrado' });
@@ -152,8 +161,10 @@ authRouter.patch('/update-unverified-email', async (req: Request, res: Response)
 // ─── POST /api/v1/auth/login ──────────────────────────────────
 authRouter.post('/login', authLimiter, async (req: Request, res: Response) => {
   try {
-    const { email, password } = req.body;
+    let { email, password } = req.body;
     if (!email || !password) return res.status(400).json({ detail: 'Email y contraseña son requeridos' });
+
+    email = email.trim().toLowerCase();
 
     const user = await prisma.users.findUnique({ 
       where: { email },
@@ -273,8 +284,10 @@ authRouter.get('/users', authenticate, requirePermission('users:view'), async (r
 authRouter.post('/admin-create-user', authenticate, requirePermission('users:manage'), async (req: Request, res: Response) => {
   console.log('[AUTH] Petición de creación administrativa recibida');
   try {
-    const { email, password, full_name, role_id } = req.body;
+    let { email, password, full_name, role_id } = req.body;
     if (!email || !password || !role_id) return res.status(400).json({ detail: 'Datos incompletos' });
+
+    email = email.trim().toLowerCase();
 
     const existing = await prisma.users.findUnique({ where: { email } });
     if (existing) return res.status(400).json({ detail: 'Email ya registrado' });
@@ -327,7 +340,20 @@ authRouter.put('/users/:id', authenticate, requirePermission('users:manage'), as
     return res.status(403).json({ detail: 'No puedes modificar a un webmaster' });
   }
 
-  const { full_name, role_id, email, is_active } = req.body;
+  let { full_name, role_id, email, is_active } = req.body;
+
+  if (email) {
+    email = email.trim().toLowerCase();
+    const existing = await prisma.users.findFirst({
+      where: {
+        email,
+        id: { not: target.id }
+      }
+    });
+    if (existing) {
+      return res.status(400).json({ detail: 'El correo electrónico ya está registrado por otro usuario' });
+    }
+  }
 
   if (role_id === undefined) {
     return res.status(400).json({ detail: 'El rol_id es obligatorio' });

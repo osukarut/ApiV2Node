@@ -76,6 +76,24 @@ categoriesRouter.put('/:id', authenticate, requirePermission('categories:manage'
       delete safeData.parent_id;
     }
 
+    const target = await prisma.categories.findUnique({
+      where: { category_id: Number(req.params.id) }
+    });
+    if (!target) return res.status(404).json({ detail: 'Categoría no encontrada' });
+
+    // Blindaje de categorías protegidas (ej. Dental, Médico)
+    if (target.is_protected) {
+      if (safeData.name && safeData.name !== target.name) {
+        return res.status(400).json({ detail: 'No se permite modificar el nombre de una categoría protegida del sistema' });
+      }
+      if (safeData.slug && safeData.slug.toLowerCase() !== target.slug.toLowerCase()) {
+        return res.status(400).json({ detail: 'No se permite modificar el slug de una categoría protegida del sistema' });
+      }
+      if (safeData.parent_category_id !== undefined && safeData.parent_category_id !== null) {
+        return res.status(400).json({ detail: 'Una categoría protegida del sistema no puede ser asignada como subcategoría' });
+      }
+    }
+
     const category = await prisma.categories.update({
       where: { category_id: Number(req.params.id) },
       data: safeData,
@@ -93,9 +111,12 @@ categoriesRouter.delete('/:id', authenticate, requirePermission('categories:mana
     where: { category_id: Number(req.params.id) },
   });
   if (!category) return res.status(404).json({ detail: 'Categoría no encontrada' });
-  if (['dental', 'médico', 'medico'].includes(category.name.toLowerCase())) {
-    return res.status(400).json({ detail: 'No puedes eliminar categorías raíz' });
+  
+  // Blindaje dinámico vía Base de Datos
+  if (category.is_protected) {
+    return res.status(400).json({ detail: 'Esta es una categoría protegida del sistema y no puede ser eliminada' });
   }
+
   await prisma.categories.update({
     where: { category_id: Number(req.params.id) },
     data: { is_active: false },

@@ -81,7 +81,43 @@ bulkUploadRouter.post(['/upload', '/bulk-upload'], authenticate, requirePermissi
     try {
         if (!req.file) return res.status(400).json({ detail: 'Archivo no encontrado' });
 
-        // 1. Cargar Excel a Memoria
+        // 1. Cargar todas las categorías para la resolución dinámica por nombre
+        const allCategories = await prisma.categories.findMany({ where: { is_active: true } });
+        const categoryMap = new Map<string, number>();
+        const normalizeText = (text: string) => 
+            text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+
+        allCategories.forEach(cat => {
+            categoryMap.set(normalizeText(cat.name), cat.category_id);
+        });
+
+        // Auxiliar: Sanitizador de formatos de dinero (elimina $, comas y espacios)
+        const sanitizeNumber = (val: any): number => {
+            if (val === undefined || val === null) return 0;
+            const cleanStr = String(val).replace(/[\$,\s]/g, '');
+            const num = parseFloat(cleanStr);
+            return isNaN(num) ? 0 : num;
+        };
+
+        // Auxiliar: Resolvedor inteligente de Category IDs por texto o número
+        const resolveCategoryId = (val: any): number | null => {
+            if (val === undefined || val === null) return null;
+            const rawVal = String(val).trim();
+            if (!rawVal) return null;
+
+            // Si es un número (ej. "1")
+            if (/^\d+$/.test(rawVal)) {
+                const id = parseInt(rawVal);
+                const exists = allCategories.some(c => c.category_id === id);
+                return exists ? id : null;
+            }
+
+            // Si es el nombre (ej. "Dental" o "Medico")
+            const normalizedName = normalizeText(rawVal);
+            return categoryMap.get(normalizedName) || null;
+        };
+
+        // 2. Cargar Excel a Memoria
         const workbook = XLSX.read(req.file.path, { type: 'file' });
         const data = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]) as any[];
 
@@ -89,7 +125,7 @@ bulkUploadRouter.post(['/upload', '/bulk-upload'], authenticate, requirePermissi
         let updated = 0;
         let errors = [];
 
-        // 2. Procesar por Lotes (Chunks) con Transacción y Upsert
+        // 3. Procesar por Lotes (Chunks) con Transacción y Upsert
         const chunkSize = 50;
         let rowIndex = 1; // Fila 1 es el header, los datos empiezan en la 2
         
@@ -106,15 +142,15 @@ bulkUploadRouter.post(['/upload', '/bulk-upload'], authenticate, requirePermissi
                         const payload = {
                             name: String(row.name || 'Sin nombre'),
                             description: String(row.description || ''),
-                            price: parseFloat(row.price) || 0,
-                            cost: parseFloat(row.cost) || 0,
+                            price: sanitizeNumber(row.price),
+                            cost: sanitizeNumber(row.cost),
                             stock: parseInt(row.stock) || 0,
                             min_stock: parseInt(row.min_stock) || 5,
-                            category_id: parseInt(row.category_id) || null,
+                            category_id: resolveCategoryId(row.category_id),
                             unit_of_measure: String(row.unit_of_measure || 'Unidad'),
                             barcode: String(row.barcode || ''),
                             is_offer: String(row.is_offer_SI_NO).toUpperCase() === 'SI',
-                            offer_price: parseFloat(row.offer_price) || null,
+                            offer_price: row.offer_price !== undefined ? sanitizeNumber(row.offer_price) : null,
                             has_iva: String(row.has_iva_SI_NO).toUpperCase() === 'SI',
                             weight_kg: parseFloat(row.weight_kg) || 0,
                             width_cm: parseFloat(row.width_cm) || 0,
@@ -146,15 +182,15 @@ bulkUploadRouter.post(['/upload', '/bulk-upload'], authenticate, requirePermissi
                         const payload = {
                             name: String(row.name || 'Sin nombre'),
                             description: String(row.description || ''),
-                            price: parseFloat(row.price) || 0,
-                            cost: parseFloat(row.cost) || 0,
+                            price: sanitizeNumber(row.price),
+                            cost: sanitizeNumber(row.cost),
                             stock: parseInt(row.stock) || 0,
                             min_stock: parseInt(row.min_stock) || 5,
-                            category_id: parseInt(row.category_id) || null,
+                            category_id: resolveCategoryId(row.category_id),
                             unit_of_measure: String(row.unit_of_measure || 'Unidad'),
                             barcode: String(row.barcode || ''),
                             is_offer: String(row.is_offer_SI_NO).toUpperCase() === 'SI',
-                            offer_price: parseFloat(row.offer_price) || null,
+                            offer_price: row.offer_price !== undefined ? sanitizeNumber(row.offer_price) : null,
                             has_iva: String(row.has_iva_SI_NO).toUpperCase() === 'SI',
                             weight_kg: parseFloat(row.weight_kg) || 0,
                             width_cm: parseFloat(row.width_cm) || 0,
@@ -185,7 +221,7 @@ bulkUploadRouter.post(['/upload', '/bulk-upload'], authenticate, requirePermissi
         // Limpieza de archivo temporal
         if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
 
-        // Notiones Gobernables
+        // Notificaciones Gobernables
         createNotification({
             title: 'Audit: Carga Masiva Realizada',
             message: `El usuario ${req.user?.full_name || req.user?.email} procesó ${data.length} ítems. (Nuevos: ${created}, Actualizados: ${updated}).`,
