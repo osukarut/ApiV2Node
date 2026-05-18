@@ -273,28 +273,14 @@ authRouter.get('/users', authenticate, requirePermission('users:view'), async (r
 authRouter.post('/admin-create-user', authenticate, requirePermission('users:manage'), async (req: Request, res: Response) => {
   console.log('[AUTH] Petición de creación administrativa recibida');
   try {
-    const { email, password, full_name, role, role_id } = req.body;
-    if (!email || !password || (!role && !role_id)) return res.status(400).json({ detail: 'Datos incompletos' });
+    const { email, password, full_name, role_id } = req.body;
+    if (!email || !password || !role_id) return res.status(400).json({ detail: 'Datos incompletos' });
 
     const existing = await prisma.users.findUnique({ where: { email } });
     if (existing) return res.status(400).json({ detail: 'Email ya registrado' });
 
-    // Resolver de rol robusto
-    let resolvedRoleId: number = 3; // Cliente por defecto
-    if (role_id) {
-      resolvedRoleId = Number(role_id);
-    } else if (role) {
-      if (!isNaN(Number(role))) {
-        resolvedRoleId = Number(role);
-      } else {
-        const roleRecord = await prisma.roles.findFirst({
-          where: { name: String(role).toLowerCase() }
-        });
-        if (roleRecord) {
-          resolvedRoleId = roleRecord.id;
-        }
-      }
-    }
+    const roleObj = await prisma.roles.findUnique({ where: { id: Number(role_id) } });
+    if (!roleObj) return res.status(400).json({ detail: 'El rol seleccionado no existe' });
 
     const hashed = await bcrypt.hash(password, 10);
     
@@ -303,16 +289,15 @@ authRouter.post('/admin-create-user', authenticate, requirePermission('users:man
         email,
         hashed_password: hashed,
         full_name,
-        role_id: resolvedRoleId,
+        role_id: Number(role_id),
         is_verified: true, // AUTO-VERIFICADO por admin
         is_active: true
       }
     });
 
-    const roleObj = await prisma.roles.findUnique({ where: { id: resolvedRoleId } });
     createNotification({
         title: 'Nuevo Usuario Creado (Admin)',
-        message: `${req.user?.full_name || req.user?.email} creó la cuenta de ${full_name} con rol ${(roleObj?.display_name || 'cliente').toUpperCase()}.`,
+        message: `${req.user?.full_name || req.user?.email} creó la cuenta de ${full_name} con rol ${roleObj.display_name.toUpperCase()}.`,
         type: 'Audit',
         link: '/admin/usuarios'
     });
@@ -337,32 +322,22 @@ authRouter.put('/users/:id', authenticate, requirePermission('users:manage'), as
     return res.status(403).json({ detail: 'No puedes modificar a un webmaster' });
   }
 
-  const { full_name, role, role_id, email, is_active } = req.body;
+  const { full_name, role_id, email, is_active } = req.body;
 
-  // Resolver de rol robusto
-  let resolvedRoleId: number | undefined = undefined;
-  if (role_id) {
-    resolvedRoleId = Number(role_id);
-  } else if (role) {
-    if (!isNaN(Number(role))) {
-      resolvedRoleId = Number(role);
-    } else {
-      const roleRecord = await prisma.roles.findFirst({
-        where: { name: String(role).toLowerCase() }
-      });
-      if (roleRecord) {
-        resolvedRoleId = roleRecord.id;
-      }
-    }
+  if (role_id === undefined) {
+    return res.status(400).json({ detail: 'El rol_id es obligatorio' });
   }
 
+  const targetRoleId = Number(role_id);
+  const roleObj = await prisma.roles.findUnique({ where: { id: targetRoleId } });
+  if (!roleObj) return res.status(400).json({ detail: 'El rol seleccionado no existe' });
+
   // ─── AUDITORÍA DE PROMOCIÓN DE ROL ───
-  if (resolvedRoleId !== undefined && resolvedRoleId !== target.role_id) {
-    const roleRecord = await prisma.roles.findUnique({ where: { id: resolvedRoleId } });
+  if (targetRoleId !== target.role_id) {
     // 1. Notificación Personal al usuario afectado
     createNotification({
       title: 'Tu Rol ha Cambiado',
-      message: `Tu nivel de acceso en BioSäni ha sido actualizado a: ${roleRecord?.display_name.toUpperCase()}.`,
+      message: `Tu nivel de acceso en BioSäni ha sido actualizado a: ${roleObj.display_name.toUpperCase()}.`,
       type: 'Promoción de Rol',
       userId: target.id,
       link: '/profile'
@@ -371,7 +346,7 @@ authRouter.put('/users/:id', authenticate, requirePermission('users:manage'), as
     // 2. Notificación de Auditoría para el Staff (Gobernada por panel)
     createNotification({
       title: 'Promoción de Usuario',
-      message: `${req.user?.full_name || req.user?.email} cambió el rol de ${target.full_name || target.email} al rol ID ${resolvedRoleId}.`,
+      message: `${req.user?.full_name || req.user?.email} cambió el rol de ${target.full_name || target.email} al rol: ${roleObj.display_name.toUpperCase()}.`,
       type: 'Promoción de Rol',
       link: '/admin/usuarios'
     });
@@ -381,7 +356,7 @@ authRouter.put('/users/:id', authenticate, requirePermission('users:manage'), as
     where: { id: target.id }, 
     data: { 
         full_name, 
-        role_id: resolvedRoleId, 
+        role_id: targetRoleId, 
         email, 
         is_active 
     } 
