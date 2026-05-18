@@ -7,13 +7,12 @@ export const rolesRouter = Router();
 // --- GET /api/v1/roles (Listar Roles con Jerarquía) ---
 rolesRouter.get('/', authenticate, async (req: Request, res: Response) => {
   try {
-    const isAdmin = req.user!.role === 'admin';
     const isWebmaster = req.user!.role === 'webmaster';
 
     const roles = await prisma.roles.findMany({
       where: {
-        // Si es admin, no puede ver el rol webmaster
-        NOT: (isAdmin && !isWebmaster) ? { name: 'webmaster' } : undefined
+        // Solo webmaster puede ver el rol webmaster
+        NOT: !isWebmaster ? { name: 'webmaster' } : undefined
       },
       orderBy: { id: 'asc' }
     });

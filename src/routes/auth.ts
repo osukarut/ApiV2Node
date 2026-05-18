@@ -241,8 +241,8 @@ authRouter.get('/users', authenticate, requirePermission('users:view'), async (r
       { full_name: { contains: String(search) } },
     ];
   }
-  // Admin no ve webmasters
-  if (req.user!.role === 'admin') where.role_rel = { name: { not: 'webmaster' } };
+  // Solo webmaster puede ver otros webmasters
+  if (req.user!.role !== 'webmaster') where.role_rel = { name: { not: 'webmaster' } };
 
   const users = await prisma.users.findMany({
     where,
@@ -281,6 +281,11 @@ authRouter.post('/admin-create-user', authenticate, requirePermission('users:man
 
     const roleObj = await prisma.roles.findUnique({ where: { id: Number(role_id) } });
     if (!roleObj) return res.status(400).json({ detail: 'El rol seleccionado no existe' });
+
+    // Solo webmaster puede crear un usuario con el rol supremo
+    if (roleObj.name === 'webmaster' && req.user!.role !== 'webmaster') {
+      return res.status(403).json({ detail: 'No tienes permiso para crear usuarios con el rol supremo' });
+    }
 
     const hashed = await bcrypt.hash(password, 10);
     
@@ -331,6 +336,11 @@ authRouter.put('/users/:id', authenticate, requirePermission('users:manage'), as
   const targetRoleId = Number(role_id);
   const roleObj = await prisma.roles.findUnique({ where: { id: targetRoleId } });
   if (!roleObj) return res.status(400).json({ detail: 'El rol seleccionado no existe' });
+
+  // Solo webmaster puede promover a un usuario al rol supremo
+  if (roleObj.name === 'webmaster' && req.user!.role !== 'webmaster') {
+    return res.status(403).json({ detail: 'No tienes permiso para promover a un usuario al rol supremo' });
+  }
 
   // ─── AUDITORÍA DE PROMOCIÓN DE ROL ───
   if (targetRoleId !== target.role_id) {
