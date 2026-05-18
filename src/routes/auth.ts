@@ -246,12 +246,27 @@ authRouter.get('/users', authenticate, requirePermission('users:view'), async (r
 
   const users = await prisma.users.findMany({
     where,
-    select: { id: true, email: true, full_name: true, is_active: true, rfc: true, created_at: true, role_rel: { select: { name: true } } },
+    select: { 
+      id: true, 
+      email: true, 
+      full_name: true, 
+      is_active: true, 
+      rfc: true, 
+      created_at: true, 
+      role_id: true,
+      role_rel: { select: { name: true } } 
+    },
     orderBy: { full_name: 'asc' },
     skip: Number(skip),
     take: Number(limit),
   });
-  return res.json(users);
+
+  const mappedUsers = users.map(u => ({
+    ...u,
+    role: u.role_rel?.name || 'cliente'
+  }));
+
+  return res.json(mappedUsers);
 });
 
 // ─── POST /api/v1/auth/admin-create-user (Admin) ─────────────
